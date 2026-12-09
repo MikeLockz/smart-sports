@@ -1,5 +1,5 @@
-import { SPORTS, MOCK_GAMES, MOCK_FILTERED_GAMES, INITIAL_FEED_HISTORY } from './mock-data.js';
-import { calcTotal, getActiveStream, getRankedLiveGames, evaluateDirector, filterUniverse, countLiveBySport } from './director.js';
+import { SPORTS } from './sports-meta.js';
+import { calcTotal, getActiveStream, filterUniverse, countGamesBySport } from './director.js';
 import {
   createLiveSportsClient,
   normalizeDirectorState,
@@ -9,11 +9,8 @@ import {
 } from './live-client.js';
 import { mountLivePlayer } from './player.js';
 
-const MOCK_MODE = new URLSearchParams(globalThis.location?.search || '').get('mock') === '1';
-
 const state = {
-  mockMode: MOCK_MODE,
-  transport: MOCK_MODE ? 'mock' : 'connecting',
+  transport: 'connecting',
   transportDetail: '',
   controlBusy: false,
   rawLiveState: null,
@@ -22,18 +19,15 @@ const state = {
   search: '',
   sortBy: 'priority',
   streamFilter: 'all',
-  pinnedGameId: null,
-  skippedIds: new Set(),
   selectedStreamByGame: {},
+  hasStreamOverride: false,
   expandedRowId: null,
   showFiltered: false,
-  simHalftimeOnTop: false,
-  theaterWide: false,
-  activeSinceMin: 18,
-  feedHistory: INITIAL_FEED_HISTORY.map((item) => ({ ...item }))
+  theaterWide: false
 };
 
 let liveClient = null;
+let livePlayer = null;
 let openXrayGameId = null;
 
 function esc(value) {
@@ -60,28 +54,6 @@ function showToast(msg) {
 }
 
 function getViewModel() {
-  if (state.mockMode) {
-    const decision = evaluateDirector(MOCK_GAMES, state);
-    return {
-      available: true,
-      loading: false,
-      status: decision.status,
-      active: decision.active,
-      pausedPrimary: decision.pausedPrimary,
-      runnerUp: decision.runnerUp,
-      nextUpcoming: null,
-      games: MOCK_GAMES,
-      skippedIds: state.skippedIds,
-      pinnedGameId: state.pinnedGameId,
-      filteredGames: MOCK_FILTERED_GAMES,
-      feedHistory: state.feedHistory,
-      channelsKnown: 159,
-      rawStreamsKnown: 1420,
-      updatedAt: null,
-      hysteresisHeld: false
-    };
-  }
-
   if (!state.liveModel) {
     return {
       available: false,
@@ -109,34 +81,16 @@ function getViewModel() {
   };
 }
 
-function pushMockPreviousToHistory(prevGame, tag, tagType, reason) {
-  if (!prevGame) return;
-  const prevStream = getActiveStream(prevGame, state.selectedStreamByGame);
-  const streamedMin = state.activeSinceMin;
-  state.activeSinceMin = 1;
-  state.feedHistory.unshift({
-    id: 'hist-' + Date.now(),
-    gameId: prevGame.id,
-    sport: prevGame.sport,
-    matchup: `${prevGame.away.abbr} ${prevGame.away.score} @ ${prevGame.home.abbr} ${prevGame.home.score}`,
-    channel: prevStream.name,
-    agoText: 'Just now',
-    streamedMin,
-    tag,
-    tagType,
-    reason
-  });
-  state.feedHistory = state.feedHistory.slice(0, 10);
-}
-
 async function runLiveControl(payload, successMsg) {
-  if (!liveClient || state.controlBusy) return;
+  if (!liveClient || state.controlBusy) return false;
   state.controlBusy = true;
   try {
     await liveClient.sendControl(payload);
     if (successMsg) showToast(successMsg);
+    return true;
   } catch (err) {
     showToast(err?.message || 'Director control failed');
+    return false;
   } finally {
     state.controlBusy = false;
   }
@@ -145,139 +99,76 @@ async function runLiveControl(payload, successMsg) {
 async function pinGame(gameId) {
   const vm = getViewModel();
   const game = vm.games.find((g) => g.id === gameId);
-  if (!game) return;
+  if (!game || game.state === 'upcoming') return;
 
-  if (game.state === 'upcoming') {
-    showToast(`${game.shortName || `${game.away.abbr} @ ${game.home.abbr}`} enters Smart Sports automatically 10–15m before start`);
-    return;
+  const chosenId = state.selectedStreamByGame[gameId] || game.selectedStreamId;
+  const stream = getActiveStream(game, state.selectedStreamByGame);
+  const payload = { action: 'pin', gameId };
+  if (chosenId && game.streams.some((s) => s.id === chosenId)) {
+    payload.channelId = chosenId;
   }
-
-  if (!state.mockMode) {
-    const chosenId = state.selectedStreamByGame[gameId] || game.selectedStreamId;
-    const stream = getActiveStream(game, state.selectedStreamByGame);
-    const payload = { action: 'pin', gameId };
-    if (chosenId && game.streams.some((s) => s.id === chosenId)) {
-      payload.channelId = chosenId;
-    }
-    await runLiveControl(payload, `Tuned Smart Sports → ${game.away.abbr} @ ${game.home.abbr} (${stream?.name || 'Live'})`);
-    return;
+  const ok = await runLiveControl(
+    payload,
+    `Tuned Smart Sports → ${game.away.abbr} @ ${game.home.abbr} (${stream?.name || 'Live'})`
+  );
+  if (ok) {
+    livePlayer?.ensureSmartSportsTuned({ delayMs: 250 });
   }
-
-  const prev = evaluateDirector(MOCK_GAMES, state).active;
-  state.skippedIds.delete(gameId);
-  state.pinnedGameId = gameId;
-  const nextStream = getActiveStream(game, state.selectedStreamByGame);
-  if (prev && prev.id !== gameId) {
-    pushMockPreviousToHistory(prev, 'Manual Pin', 'primary', `Switched to ${game.away.abbr} @ ${game.home.abbr} via ${nextStream.name}`);
-  }
-  showToast(`Tuned Smart Sports → ${game.away.abbr} @ ${game.home.abbr} (${nextStream.name})`);
-  render();
 }
 
 async function toggleSkip(gameId) {
   const vm = getViewModel();
   const game = vm.games.find((g) => g.id === gameId);
-  if (!game) return;
+  if (!game || game.state === 'upcoming') return;
 
-  if (!state.mockMode) {
-    const isSkipped = vm.skippedIds.has(gameId);
-    await runLiveControl(
-      { action: isSkipped ? 'unskip' : 'skip', gameId },
-      isSkipped
-        ? `Restored ${game.away.abbr} @ ${game.home.abbr} to Auto-Director`
-        : `Skipped ${game.away.abbr} @ ${game.home.abbr} — advancing to next game`
-    );
-    return;
-  }
-
-  const prev = evaluateDirector(MOCK_GAMES, state).active;
-  if (state.skippedIds.has(gameId)) {
-    state.skippedIds.delete(gameId);
-    showToast(`Restored ${game.away.abbr} @ ${game.home.abbr} to Auto-Director`);
-  } else {
-    state.skippedIds.add(gameId);
-    if (state.pinnedGameId === gameId) state.pinnedGameId = null;
-    if (prev && prev.id === gameId) {
-      pushMockPreviousToHistory(prev, 'Skipped', 'error', `Excluded ${game.away.abbr} @ ${game.home.abbr} until final; Auto-Director advanced`);
-    }
-    showToast(`Skipped ${game.away.abbr} @ ${game.home.abbr} — advancing to next game`);
-  }
-  render();
+  const isSkipped = vm.skippedIds.has(gameId);
+  await runLiveControl(
+    { action: isSkipped ? 'unskip' : 'skip', gameId },
+    isSkipped
+      ? `Restored ${game.away.abbr} @ ${game.home.abbr} to Auto-Director`
+      : `Skipped ${game.away.abbr} @ ${game.home.abbr} — advancing to next game`
+  );
 }
 
 async function selectStream(gameId, streamId) {
   const vm = getViewModel();
   const game = vm.games.find((g) => g.id === gameId);
-  const stream = game?.streams.find((s) => s.id === streamId);
+  if (!game) return;
+  const current = getActiveStream(game, state.selectedStreamByGame);
+  if (current && current.id === streamId) return;
 
-  if (!state.mockMode) {
-    state.selectedStreamByGame[gameId] = streamId;
-    render();
-    await runLiveControl(
-      { action: 'select_stream', gameId, channelId: streamId },
-      stream ? `Source switched → ${stream.name} (${stream.quality})` : 'Source switched'
-    );
-    return;
-  }
+  const stream = game.streams.find((s) => s.id === streamId);
+  if (!stream) return;
 
   state.selectedStreamByGame[gameId] = streamId;
-  if (game && stream) showToast(`Source switched → ${stream.name} (${stream.quality})`);
+  state.hasStreamOverride = true;
   render();
+  const ok = await runLiveControl(
+    { action: 'select_stream', gameId, channelId: streamId },
+    `Source switched → ${stream.name} (${stream.quality})`
+  );
+  if (!ok) {
+    if (game.selectedStreamId) {
+      state.selectedStreamByGame[gameId] = game.selectedStreamId;
+    } else {
+      delete state.selectedStreamByGame[gameId];
+    }
+    render();
+  }
 }
 
 async function unpinGame() {
-  if (!state.mockMode) {
-    await runLiveControl({ action: 'unpin' }, 'Resumed Auto-Director');
-    return;
-  }
-  state.pinnedGameId = null;
-  showToast('Resumed Auto-Director');
-  render();
+  await runLiveControl({ action: 'unpin' }, 'Resumed Auto-Director');
 }
 
 async function resetToAuto() {
-  if (!state.mockMode) {
-    state.selectedStreamByGame = {};
-    await runLiveControl({ action: 'reset' }, 'Auto-Director active (all overrides cleared)');
-    return;
-  }
-
-  const prev = evaluateDirector(MOCK_GAMES, state).active;
-  const wasOverridden = Boolean(state.pinnedGameId || state.skippedIds.size || state.simHalftimeOnTop);
-  state.pinnedGameId = null;
-  state.skippedIds.clear();
-  state.simHalftimeOnTop = false;
-  const next = evaluateDirector(MOCK_GAMES, state).active;
-  if (wasOverridden && prev && next && prev.id !== next.id) {
-    pushMockPreviousToHistory(prev, 'Resumed Auto', 'success', `Returned control to Auto-Director → ${next.away.abbr} @ ${next.home.abbr}`);
-  }
-  showToast('Auto-Director active');
-  render();
+  state.selectedStreamByGame = {};
+  state.hasStreamOverride = false;
+  await runLiveControl({ action: 'reset' }, 'Auto-Director active (all overrides cleared)');
 }
 
 async function refreshLiveSlate() {
-  if (state.mockMode) {
-    showToast('Mock mode active');
-    return;
-  }
   await runLiveControl({ action: 'refresh' }, 'Refreshed live ESPN & channel slate');
-}
-
-function toggleSimHalftime() {
-  if (!state.mockMode) return;
-  const prev = evaluateDirector(MOCK_GAMES, state).active;
-  state.simHalftimeOnTop = !state.simHalftimeOnTop;
-  const next = evaluateDirector(MOCK_GAMES, state).active;
-  if (state.simHalftimeOnTop && prev && next && prev.id !== next.id) {
-    pushMockPreviousToHistory(prev, 'Halftime Jump', 'warning', `DEN @ KC hit halftime → jumped to ${next.away.abbr} @ ${next.home.abbr} (11m return timer)`);
-    showToast('Halftime Jump triggered on DEN @ KC — jumped to #2 with 11m return timer');
-  } else {
-    if (prev && next && prev.id !== next.id) {
-      pushMockPreviousToHistory(prev, 'Timer Return', 'success', 'NFL 11m return timer expired → returned to #1 DEN @ KC');
-    }
-    showToast('DEN @ KC halftime ended — returned to #1 Broncos');
-  }
-  render();
 }
 
 function sportBadge(sportId) {
@@ -359,12 +250,13 @@ function openXray(gameId) {
     { label: g.isFavorite ? 'Blowout Penalty (Waived for My Team)' : 'Blowout / Pregame Adjustment', val: b.blowout + b.pregame, color: 'var(--muted)' }
   ];
   const stream = getActiveStream(g, state.selectedStreamByGame);
+  const multiStream = g.streams.length > 1;
   const dlg = document.getElementById('xray-dialog');
   document.getElementById('xray-content').innerHTML = `
     <div class="xray-head">
       <div style="display:flex;align-items:center;gap:8px;min-width:0">
         ${sportBadge(g.sport)}
-        <h2 class="section-title truncate">${esc(g.shortName || `${g.away.abbr} @ ${g.home.abbr}`)} — Score X-Ray</h2>
+        <h2 id="xray-title" class="section-title truncate">${esc(g.shortName || `${g.away.abbr} @ ${g.home.abbr}`)} — Score X-Ray</h2>
       </div>
       <button id="close-xray" type="button" class="btn btn-sm">Close</button>
     </div>
@@ -397,7 +289,7 @@ function openXray(gameId) {
       </div>
 
       <div style="display:flex;flex-direction:column;gap:8px">
-        <div class="muted fw-600" style="font-size:12px;text-transform:uppercase;letter-spacing:0.04em">Available Streams (${g.streams.length} · Curated Tier 1 + Raw PPV Tier 2)</div>
+        <div class="muted fw-600" style="font-size:12px;text-transform:uppercase;letter-spacing:0.04em">Available Streams (${g.streams.length})</div>
         ${g.streams.map((s) => {
           const isSel = s.id === stream.id;
           return `
@@ -407,13 +299,13 @@ function openXray(gameId) {
                   <span class="dot ${s.healthy === false ? 'dot-error' : 'dot-success'}"></span>
                   <span>${esc(s.name)}</span>
                   <span class="badge ${s.tier === 'raw' ? 'sport-cbb' : 'tint-success'}">${s.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>
-                  <span class="muted">${esc(s.quality)}${s.bitrate ? ` · ${esc(s.bitrate)}` : ''}</span>
+                  <span class="muted">${esc(s.quality)}</span>
                 </div>
                 <div class="muted" style="margin-top:2px">${esc(s.note)}</div>
               </div>
-              <button data-xray-select="${esc(g.id)}|${esc(s.id)}" type="button" aria-pressed="${isSel}" class="btn btn-sm shrink-0 ${isSel ? 'btn-primary' : ''}">
-                ${isSel ? 'Active' : 'Use'}
-              </button>
+              ${multiStream
+                ? `<button data-xray-select="${esc(g.id)}|${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm shrink-0 ${isSel ? 'btn-primary' : ''}">${isSel ? 'Active' : 'Use'}</button>`
+                : '<span class="badge tint-primary shrink-0">Active</span>'}
             </div>
           `;
         }).join('')}
@@ -423,7 +315,7 @@ function openXray(gameId) {
         ${g.state !== 'upcoming' ? `
           <button data-xray-skip="${esc(g.id)}" type="button" class="btn btn-secondary">${vm.skippedIds.has(g.id) ? 'Restore Game' : 'Skip Until Final'}</button>
           <button data-xray-pin="${esc(g.id)}" type="button" class="btn btn-primary">Watch / Pin on Smart Sports</button>
-        ` : '<span class="muted" style="font-size:12px">Auto-enters slate 10–15m before start</span>'}
+        ` : '<span class="muted" style="font-size:12px">Auto-enters Smart Sports 10–15m before start</span>'}
       </div>
     </div>
   `;
@@ -474,11 +366,9 @@ function renderHeroHeader(vm) {
               : 'Stream idle (0% VA-API CPU) · Monitoring all 8 sports automatically'}
           </p>
         </div>
-        <div class="hero-actions">
-          ${allSkipped
-            ? '<button data-action="reset" type="button" class="btn btn-primary">Resume Auto-Director</button>'
-            : '<button data-action="refresh" type="button" class="btn btn-content">↻ Refresh Slate</button>'}
-        </div>
+        ${allSkipped
+          ? '<div class="hero-actions"><button data-action="reset" type="button" class="btn btn-primary">Resume Auto-Director</button></div>'
+          : ''}
       </div>
     `;
   }
@@ -509,7 +399,7 @@ function renderHeroHeader(vm) {
         </div>
 
         <p class="hero-sub truncate">
-          ${esc(g.note)} · <strong style="color:var(--fg)">${esc(stream.name)}</strong> (${esc(stream.quality)}${stream.bitrate ? ` · ${esc(stream.bitrate)}` : ''}) · <span class="text-success">1/1 IPTV Slot Shared (Apple TV + Web)</span>
+          ${esc(g.note)} · <strong style="color:var(--fg)">${esc(stream.name)}</strong> (${esc(stream.quality)}) · <span class="text-success">1/1 IPTV Slot Shared (Apple TV + Web)</span>
         </p>
       </div>
 
@@ -531,9 +421,7 @@ function renderHeroHeader(vm) {
             ? `· Auto-returning in <strong class="mono">${esc(formatCountdown(vm.pausedPrimary.resumeAt))}</strong>`
             : '· Waiting for live resume'}
         </div>
-        ${state.mockMode
-          ? '<button id="btn-end-ht-inline" type="button" class="btn btn-sm">Return Now</button>'
-          : `<button data-pin="${esc(vm.pausedPrimary.id)}" type="button" class="btn btn-sm">Pin Back Now</button>`}
+        <button data-pin="${esc(vm.pausedPrimary.id)}" type="button" class="btn btn-sm">Pin Back Now</button>
       </div>
     ` : ''}
   `;
@@ -543,20 +431,23 @@ function renderSourceBar(vm) {
   const g = vm.active;
   if (!g) return '';
   const stream = getActiveStream(g, state.selectedStreamByGame);
+  const multiStream = g.streams.length > 1;
   return `
     <div class="source-bar">
       <div class="source-chips">
-        <span class="muted fw-600">Stream Sources (${g.streams.length}):</span>
-        ${g.streams.map((s) => {
-          const isSel = s.id === stream.id;
-          return `
-            <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" aria-pressed="${isSel}" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
-              <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
-              <span>${esc(s.name)}</span>
-              <span style="opacity:0.78">${s.tier === 'raw' ? 'Raw PPV' : esc(s.quality)}</span>
-            </button>
-          `;
-        }).join('')}
+        <span class="muted fw-600">${multiStream ? `Stream Sources (${g.streams.length}):` : 'Stream Source:'}</span>
+        ${multiStream
+          ? g.streams.map((s) => {
+              const isSel = s.id === stream.id;
+              return `
+                <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
+                  <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
+                  <span>${esc(s.name)}</span>
+                  <span style="opacity:0.78">${s.tier === 'raw' ? 'Raw PPV' : esc(s.quality)}</span>
+                </button>
+              `;
+            }).join('')
+          : `<span class="badge tint-primary"><span class="dot dot-primary"></span>${esc(stream.name)} · ${stream.tier === 'raw' ? 'Raw PPV' : esc(stream.quality)}</span>`}
       </div>
       <span class="muted">${esc(stream.note)}</span>
     </div>
@@ -617,7 +508,7 @@ function renderBrainAndHistory(vm) {
 
           <div class="brain-footer">
             <span>${active.isFavorite ? '✓ Blowout penalty waived (My Team)' : 'Blowout guard: -30 pts'}</span>
-            <span>HT Return: ${active.htReturnMin || 0}m · ${esc(updatedLabel)}</span>
+            <span>${active.htReturnMin > 0 ? `HT Return: ${active.htReturnMin}m · ` : ''}${esc(updatedLabel)}</span>
           </div>
         ` : `<div class="muted" style="font-size:12px">${vm.nextUpcoming ? `Waiting for ${esc(vm.nextUpcoming.shortName)} · ${esc(updatedLabel)}` : `Waiting for an eligible game · ${esc(updatedLabel)}`}</div>`}
       </section>
@@ -671,13 +562,17 @@ function renderBrainAndHistory(vm) {
 function renderSportsurgeList(vm, universe) {
   const active = vm.active;
   const maxScore = Math.max(480, ...vm.games.map((g) => (typeof g.total === 'number' ? g.total : calcTotal(g))));
+  const hasFiltered = vm.filteredGames.length > 0;
+  if (!hasFiltered && state.showFiltered) {
+    state.showFiltered = false;
+  }
 
   return `
     <section style="display:flex;flex-direction:column;gap:12px">
       <div class="matchboard-controls">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <h2 class="section-title" style="font-size:15px">Live Universe Matchboard</h2>
-          <span class="muted" style="font-size:12px">${universe.length} games · Click any row to pick alternate streams</span>
+          <span class="muted" style="font-size:12px">${universe.length} games · Click any row for streams &amp; controls</span>
         </div>
 
         <div class="filter-inputs">
@@ -697,7 +592,7 @@ function renderSportsurgeList(vm, universe) {
 
       <div class="sport-strip" role="tablist" aria-label="Filter by sport">
         ${SPORTS.map((s) => {
-          const count = countLiveBySport(vm.games, s.id);
+          const count = countGamesBySport(vm.games, s.id);
           const selected = state.sportFilter === s.id;
           return `
             <button data-sport="${esc(s.id)}" type="button" role="tab" aria-selected="${selected}" class="sport-tab ${selected ? 'active' : ''}">
@@ -711,7 +606,7 @@ function renderSportsurgeList(vm, universe) {
       <div class="card match-table">
         <div class="match-head">
           <div>Rank</div>
-          <div>Matchup & Context</div>
+          <div>Matchup &amp; Context</div>
           <div>Status / Progress</div>
           <div>Priority Meter (Director)</div>
           <div>Best Feed</div>
@@ -724,6 +619,7 @@ function renderSportsurgeList(vm, universe) {
               const isExpanded = state.expandedRowId === g.id;
               const isOn = active && active.id === g.id;
               const stream = getActiveStream(g, state.selectedStreamByGame);
+              const multiStream = g.streams.length > 1;
               const priorityPct = Math.min(100, Math.max(6, Math.round((g.total / maxScore) * 100)));
               const barColor = g.isFavorite
                 ? 'var(--warning)'
@@ -780,35 +676,39 @@ function renderSportsurgeList(vm, universe) {
 
                     <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
                       <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary">X-Ray</button>
-                      <button data-pin="${esc(g.id)}" type="button" class="btn btn-sm ${isOn ? 'btn-success' : 'btn-primary'}">
-                        ${isOn ? 'On Air' : g.state === 'upcoming' ? 'Scheduled' : 'Watch'}
-                      </button>
+                      ${isOn
+                        ? '<span class="badge tint-success">On Air</span>'
+                        : g.state === 'upcoming'
+                          ? '<span class="badge pill-muted">Scheduled</span>'
+                          : `<button data-pin="${esc(g.id)}" type="button" class="btn btn-sm btn-primary">Watch</button>`}
                     </div>
                   </div>
 
                   ${isExpanded ? `
                     <div class="match-expand">
                       <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
-                        <div class="muted fw-600">Available Streams (${g.streams.length}) — click to pick source:</div>
+                        <div class="muted fw-600">${multiStream ? `Available Streams (${g.streams.length}) — click to pick source:` : 'Stream Source:'}</div>
                         <div class="source-chips">
-                          ${g.streams.map((s) => {
-                            const isSel = s.id === stream.id;
-                            return `
-                              <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" aria-pressed="${isSel}" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
-                                <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
-                                <span class="fw-600">${esc(s.name)}</span>
-                                <span style="opacity:0.8">· ${esc(s.quality)} · ${s.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>
-                              </button>
-                            `;
-                          }).join('')}
+                          ${multiStream
+                            ? g.streams.map((s) => {
+                                const isSel = s.id === stream.id;
+                                return `
+                                  <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
+                                    <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
+                                    <span class="fw-600">${esc(s.name)}</span>
+                                    <span style="opacity:0.8">· ${esc(s.quality)} · ${s.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>
+                                  </button>
+                                `;
+                              }).join('')
+                            : `<span class="badge tint-primary"><span class="dot dot-primary"></span>${esc(stream.name)} · ${esc(stream.quality)} · ${stream.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>`}
                         </div>
                       </div>
                       ${g.state !== 'upcoming' ? `
                         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
                           <button data-skip="${esc(g.id)}" type="button" class="btn btn-danger-ghost">${g.isSkipped ? 'Undo Skip' : 'Skip Until Final'}</button>
-                          <button data-pin="${esc(g.id)}" type="button" class="btn btn-primary">Watch Here + Apple TV</button>
+                          ${!isOn ? `<button data-pin="${esc(g.id)}" type="button" class="btn btn-primary">Watch Here + Apple TV</button>` : ''}
                         </div>
-                      ` : ''}
+                      ` : '<span class="muted">Auto-enters Smart Sports 10–15m before start</span>'}
                     </div>
                   ` : ''}
                 </div>
@@ -817,22 +717,20 @@ function renderSportsurgeList(vm, universe) {
       </div>
 
       <div class="filtered-footer">
-        <button id="toggle-filtered" type="button" class="link-btn">
-          ${state.showFiltered ? 'Hide' : 'Show'} ${vm.filteredGames.length} filtered-out games with exact skip reasons
-        </button>
-        <span>${state.mockMode ? 'sports-director mock slate' : 'sports-director live'} · ${vm.channelsKnown.toLocaleString()} curated channels + ${vm.rawStreamsKnown.toLocaleString()} raw PPV streams indexed</span>
+        ${hasFiltered
+          ? `<button id="toggle-filtered" type="button" class="link-btn">${state.showFiltered ? 'Hide' : 'Show'} ${vm.filteredGames.length} filtered-out games with exact skip reasons</button>`
+          : '<span>0 filtered-out games</span>'}
+        <span>sports-director live · ${vm.channelsKnown.toLocaleString()} curated channels + ${vm.rawStreamsKnown.toLocaleString()} raw PPV streams indexed</span>
       </div>
 
-      ${state.showFiltered ? `
+      ${hasFiltered && state.showFiltered ? `
         <div class="card card-pad" style="display:flex;flex-direction:column;gap:8px;font-size:12px">
-          ${vm.filteredGames.length === 0
-            ? '<div class="muted">No live games are currently filtered out.</div>'
-            : vm.filteredGames.map((f) => `
-              <div class="row-between" style="flex-wrap:wrap">
-                <span>${sportBadge(f.sport)} <strong style="margin-left:6px">${esc(f.matchup)}</strong></span>
-                <span class="muted">${esc(f.reason)}</span>
-              </div>
-            `).join('')}
+          ${vm.filteredGames.map((f) => `
+            <div class="row-between" style="flex-wrap:wrap">
+              <span>${sportBadge(f.sport)} <strong style="margin-left:6px">${esc(f.matchup)}</strong></span>
+              <span class="muted">${esc(f.reason)}</span>
+            </div>
+          `).join('')}
         </div>
       ` : ''}
     </section>
@@ -842,11 +740,6 @@ function renderSportsurgeList(vm, universe) {
 function updateConnectionPill() {
   const conn = document.getElementById('nav-conn-pill');
   if (!conn) return;
-  if (state.mockMode) {
-    conn.className = 'pill pill-muted hide-sm';
-    conn.innerHTML = 'Mock Data';
-    return;
-  }
   if (state.transport === 'sse') {
     conn.className = 'pill pill-success hide-sm';
     conn.innerHTML = '<span class="dot dot-success live-dot"></span>Live · Real-time';
@@ -885,7 +778,7 @@ function ensureLayout() {
     </div>
     <div id="matchboard-slot"></div>
   `;
-  mountLivePlayer(document.getElementById('live-player-slot'));
+  livePlayer = mountLivePlayer(document.getElementById('live-player-slot'));
   layoutReady = true;
 }
 
@@ -924,13 +817,11 @@ function render() {
 
   updateConnectionPill();
 
-  const simBtn = document.getElementById('btn-sim-ht');
-  if (simBtn) {
-    simBtn.hidden = !state.mockMode;
-    simBtn.textContent = state.simHalftimeOnTop ? 'End Broncos Halftime' : 'Simulate Halftime';
+  const resetBtn = document.getElementById('btn-reset-auto');
+  if (resetBtn) {
+    const hasOverrides = vm.available && (Boolean(vm.pinnedGameId) || vm.skippedIds.size > 0 || state.hasStreamOverride);
+    resetBtn.hidden = !hasOverrides;
   }
-  const refreshBtn = document.getElementById('btn-refresh-slate');
-  if (refreshBtn) refreshBtn.hidden = state.mockMode;
 
   const wideBtn = document.getElementById('btn-theater-wide');
   if (wideBtn) wideBtn.textContent = state.theaterWide ? 'Split Rail View' : 'Theater Wide';
@@ -950,7 +841,6 @@ function render() {
 
 document.addEventListener('click', (e) => {
   const target = e.target;
-  if (target.id === 'btn-sim-ht' || target.id === 'btn-end-ht-inline') { toggleSimHalftime(); return; }
   if (target.id === 'btn-refresh-slate') { refreshLiveSlate(); return; }
   if (target.id === 'btn-reset-auto') { resetToAuto(); return; }
   if (target.id === 'btn-theater-wide') { state.theaterWide = !state.theaterWide; render(); return; }
@@ -968,7 +858,9 @@ document.addEventListener('click', (e) => {
   const streamBtn = target.closest('[data-stream-game]');
   if (streamBtn) {
     e.stopPropagation();
-    selectStream(streamBtn.dataset.streamGame, streamBtn.dataset.streamId);
+    if (!streamBtn.disabled) {
+      selectStream(streamBtn.dataset.streamGame, streamBtn.dataset.streamId);
+    }
     return;
   }
 
@@ -977,8 +869,10 @@ document.addEventListener('click', (e) => {
 
   const xraySel = target.closest('[data-xray-select]');
   if (xraySel) {
-    const [gid, sid] = xraySel.dataset.xraySelect.split('|');
-    selectStream(gid, sid);
+    if (!xraySel.disabled) {
+      const [gid, sid] = xraySel.dataset.xraySelect.split('|');
+      selectStream(gid, sid);
+    }
     return;
   }
 
@@ -1026,11 +920,15 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'stream-filter-select') { state.streamFilter = e.target.value; render(); }
 });
 
-document.getElementById('xray-dialog').addEventListener('click', (e) => {
+const xrayDialog = document.getElementById('xray-dialog');
+xrayDialog.addEventListener('click', (e) => {
   if (e.target === e.currentTarget) {
     openXrayGameId = null;
     e.currentTarget.close();
   }
+});
+xrayDialog.addEventListener('close', () => {
+  openXrayGameId = null;
 });
 
 let initialTheme = 'dark';
@@ -1041,39 +939,39 @@ try {
 applyTheme(initialTheme);
 render();
 
-if (!state.mockMode) {
-  liveClient = createLiveSportsClient({
-    onState: (raw) => {
-      state.rawLiveState = raw;
-      state.liveModel = normalizeDirectorState(raw);
-      // Sync local per-game stream choices from authoritative server state
-      const syncedStreams = {};
-      for (const g of state.liveModel.games) {
-        if (g.selectedStreamId) syncedStreams[g.id] = g.selectedStreamId;
-      }
-      state.selectedStreamByGame = syncedStreams;
-      render();
-    },
-    onConnectionChange: ({ transport, detail }) => {
-      state.transport = transport;
-      state.transportDetail = detail || '';
-      updateConnectionPill();
-      if (!state.liveModel && transport === 'offline') {
-        render();
-      }
+liveClient = createLiveSportsClient({
+  onState: (raw) => {
+    state.rawLiveState = raw;
+    state.liveModel = normalizeDirectorState(raw);
+    const syncedStreams = {};
+    for (const g of state.liveModel.games) {
+      if (g.selectedStreamId) syncedStreams[g.id] = g.selectedStreamId;
     }
-  });
-  liveClient.start();
-
-  // Lightweight timer to keep halftime return countdowns & relative timestamps fresh
-  setInterval(() => {
-    if (!state.rawLiveState) return;
-    const hasBreakCountdown = Boolean(state.liveModel?.pausedPrimary?.resumeAt) || Boolean(state.liveModel?.games?.some((g) => g.inBreak && g.resumeAt));
-    if (hasBreakCountdown) {
-      state.liveModel = normalizeDirectorState(state.rawLiveState);
+    state.selectedStreamByGame = syncedStreams;
+    livePlayer?.syncSportsState(raw);
+    render();
+  },
+  onConnectionChange: ({ transport, detail }) => {
+    state.transport = transport;
+    state.transportDetail = detail || '';
+    updateConnectionPill();
+    if (!state.liveModel && transport === 'offline') {
       render();
     }
-  }, 1000);
+  }
+});
+liveClient.start();
 
-  window.addEventListener('pagehide', () => liveClient?.stop());
-}
+// Keep halftime return countdowns (1s) and relative timestamps (30s) fresh
+let tickCount = 0;
+setInterval(() => {
+  if (!state.rawLiveState) return;
+  tickCount += 1;
+  const hasBreakCountdown = Boolean(state.liveModel?.pausedPrimary?.resumeAt) || Boolean(state.liveModel?.games?.some((g) => g.inBreak && g.resumeAt));
+  if (hasBreakCountdown || tickCount % 30 === 0) {
+    state.liveModel = normalizeDirectorState(state.rawLiveState);
+    render();
+  }
+}, 1000);
+
+window.addEventListener('pagehide', () => liveClient?.stop());
