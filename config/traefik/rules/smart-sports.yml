@@ -7,8 +7,22 @@ http:
       service: smart-sports-apps
       tls:
         certResolver: letsencrypt
+    smart-sports-api:
+      rule: Host(`sports.lockdev.com`) && (Path(`/api/sports/state`) || Path(`/api/sports/events`) || Path(`/api/sports/control`) || Path(`/api/playback/status`) || Path(`/api/xtream`) || PathPrefix(`/live/lockdev/managed/`))
+      priority: 100
+      entryPoints: [websecure]
+      middlewares: [apps-lan-tailnet, apps-headers]
+      service: smart-sports-unraid-feed
+      tls:
+        certResolver: letsencrypt
   services:
     smart-sports-apps:
       loadBalancer:
         servers:
           - url: http://smart-sports-frontend:8080
+    smart-sports-unraid-feed:
+      loadBalancer:
+        responseForwarding:
+          flushInterval: "-1"
+        servers:
+          - url: http://100.65.83.87:8080
