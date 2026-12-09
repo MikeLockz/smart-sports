@@ -6,6 +6,7 @@ import { calcTotal, evaluateDirector, filterUniverse, countLiveBySport, countGam
 import {
   SMART_SPORTS_CHANNEL_ID,
   buildStreamUrl,
+  resolveStreamUrl,
   pickInitialChannel,
   describeStreamError,
   buildPlayerConfig,
@@ -180,6 +181,9 @@ test('production frontend excludes test and placebo UI elements', () => {
 test('player URL builder validates numeric channel IDs only', () => {
   assert.equal(buildStreamUrl('990001'), '/live/lockdev/managed/990001.ts');
   assert.equal(buildStreamUrl(18), '/live/lockdev/managed/18.ts');
+  assert.equal(resolveStreamUrl('990001', 'https://sports.lockdev.com'), 'https://sports.lockdev.com/live/lockdev/managed/990001.ts');
+  assert.equal(resolveStreamUrl('990001', 'https://sports.lockdev.com/'), 'https://sports.lockdev.com/live/lockdev/managed/990001.ts');
+  assert.equal(resolveStreamUrl('990001', null), '/live/lockdev/managed/990001.ts');
   assert.equal(buildStreamUrl('../etc/passwd'), null);
   assert.equal(buildStreamUrl(''), null);
 });
