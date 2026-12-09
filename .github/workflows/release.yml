@@ -1,5 +1,8 @@
 name: Publish approved Smart Sports release
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
