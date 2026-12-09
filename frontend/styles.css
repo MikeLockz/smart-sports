@@ -650,7 +650,7 @@ button, input, select {
 
 @media (min-width: 1024px) {
   .match-head, .match-row {
-    grid-template-columns: 76px minmax(0, 4fr) minmax(0, 1.8fr) minmax(0, 2fr) minmax(0, 1.3fr) 142px;
+    grid-template-columns: 76px minmax(0, 4.5fr) minmax(0, 1.8fr) minmax(0, 1.6fr) 142px;
     gap: 12px;
   }
   .match-head { display: grid; }
