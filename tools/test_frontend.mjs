@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MOCK_GAMES, SPORTS } from '../frontend/mock-data.js';
 import { calcTotal, evaluateDirector, filterUniverse, countLiveBySport } from '../frontend/director.js';
+import {
+  SMART_SPORTS_CHANNEL_ID,
+  buildStreamUrl,
+  pickInitialChannel,
+  describeStreamError
+} from '../frontend/player.js';
 
 function baseState(overrides = {}) {
   return {
@@ -55,4 +61,45 @@ test('universe filters by my teams, sport, stream tier, and search query', () =>
 
   assert.equal(SPORTS.length, 10);
   assert.ok(countLiveBySport(MOCK_GAMES, 'all') >= 10);
+});
+
+test('player URL builder validates numeric channel IDs only', () => {
+  assert.equal(buildStreamUrl('990001'), '/live/lockdev/managed/990001.ts');
+  assert.equal(buildStreamUrl(18), '/live/lockdev/managed/18.ts');
+  assert.equal(buildStreamUrl('../etc/passwd'), null);
+  assert.equal(buildStreamUrl(''), null);
+});
+
+test('player picks Smart Sports when live and falls back to a live sports channel when off-air', () => {
+  const livePick = pickInitialChannel({
+    sportsState: { available: true, status: 'live', activeGame: { shortName: 'DEN @ KC' } },
+    channels: [{ stream_id: 18, name: 'ESPN' }]
+  });
+  assert.equal(livePick.id, SMART_SPORTS_CHANNEL_ID);
+  assert.equal(livePick.isSmartSports, true);
+
+  const fallbackPick = pickInitialChannel({
+    sportsState: { available: true, status: 'off_air' },
+    channels: [
+      { stream_id: 990001, name: 'Smart Sports' },
+      { stream_id: 2, name: 'CBS 4 Denver' },
+      { stream_id: 18, name: 'ESPN' }
+    ]
+  });
+  assert.equal(fallbackPick.id, '18');
+  assert.equal(fallbackPick.name, 'ESPN');
+  assert.equal(fallbackPick.isSmartSports, false);
+});
+
+test('player error descriptions distinguish off-air, busy slot, and upstream errors', () => {
+  const offAir = describeStreamError({
+    statusCode: 404,
+    channelId: SMART_SPORTS_CHANNEL_ID,
+    sportsState: { nextUpcoming: { shortName: 'NAVY VS ARMY' } }
+  });
+  assert.match(offAir, /off-air/i);
+  assert.match(offAir, /NAVY VS ARMY/);
+
+  const busy = describeStreamError({ statusCode: 409, channelId: '18' });
+  assert.match(busy, /in use/i);
 });

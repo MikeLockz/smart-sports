@@ -23,6 +23,7 @@ jobs:
         run: |
           node --check frontend/mock-data.js
           node --check frontend/director.js
+          node --check frontend/player.js
           node --check frontend/app.js
           node --test tools/test_frontend.mjs
   image-build-components:

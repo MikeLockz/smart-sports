@@ -1,5 +1,6 @@
 import { SPORTS, MOCK_GAMES, MOCK_FILTERED_GAMES, INITIAL_FEED_HISTORY } from './mock-data.js';
 import { calcTotal, getActiveStream, getRankedLiveGames, evaluateDirector, filterUniverse, countLiveBySport } from './director.js';
+import { mountLivePlayer } from './player.js';
 
 const state = {
   sportFilter: 'all',
@@ -243,18 +244,18 @@ function openXray(gameId) {
   dlg.showModal();
 }
 
-function renderHeroTheaterCard(decision) {
+function renderHeroHeader(decision) {
   const g = decision.active;
   if (!g) {
     return `
-      <section class="card hero-header">
+      <div class="hero-header">
         <div class="hero-meta">
           <div class="muted fw-600" style="font-size:12px;text-transform:uppercase">Now Playing on Smart Sports</div>
           <h1 class="hero-title">Off-Air — All Live Games Skipped</h1>
           <p class="hero-sub">Stream idle (0% VA-API CPU)</p>
         </div>
         <button data-action="reset" type="button" class="btn btn-primary">Resume Auto-Director</button>
-      </section>
+      </div>
     `;
   }
   const stream = getActiveStream(g, state.selectedStreamByGame);
@@ -262,104 +263,76 @@ function renderHeroTheaterCard(decision) {
   const isPinned = decision.status === 'pinned';
 
   return `
-    <section class="card">
-      <div class="hero-header">
-        <div class="hero-meta">
-          <div class="hero-badges">
-            <span class="pill pill-error"><span class="dot dot-error live-dot"></span>NOW PLAYING</span>
-            ${sportBadge(g.sport)}
-            ${g.isFavorite ? favBadge(g.favLabel) : ''}
-            ${isPinned
-              ? '<span class="pill pill-primary">Pinned Manually</span>'
-              : isJump
-                ? '<span class="pill pill-warning">Halftime Jump</span>'
-                : `<span class="pill pill-muted">Auto-Director #1 · ${g.total} pts</span>`}
-          </div>
-
-          <div class="hero-headline-row">
-            <h1 class="hero-title">
-              ${g.away.rank ? `#${g.away.rank} ` : ''}${esc(g.away.name)}
-              <span class="mono text-primary" style="margin-inline:5px">${g.state === 'pre' ? 'at' : `${g.away.score} — ${g.home.score}`}</span>
-              ${g.home.rank ? `#${g.home.rank} ` : ''}${esc(g.home.name)}
-            </h1>
-            <span>${statusChip(g)}</span>
-          </div>
-
-          <p class="hero-sub truncate">
-            ${esc(g.note)} · <strong style="color:var(--fg)">${esc(stream.name)}</strong> (${esc(stream.quality)} · ${esc(stream.bitrate)}) · <span class="text-success">1/1 IPTV Slot Shared (Apple TV + Web)</span>
-          </p>
-        </div>
-
-        <div class="hero-actions">
-          <button data-xray="${esc(g.id)}" type="button" class="btn btn-content">Score X-Ray</button>
+    <div class="hero-header">
+      <div class="hero-meta">
+        <div class="hero-badges">
+          <span class="pill pill-error"><span class="dot dot-error live-dot"></span>NOW PLAYING</span>
+          ${sportBadge(g.sport)}
+          ${g.isFavorite ? favBadge(g.favLabel) : ''}
           ${isPinned
-            ? '<button data-action="unpin" type="button" class="btn btn-primary">Resume Auto</button>'
-            : `<button data-pin="${esc(g.id)}" type="button" class="btn btn-content">Lock / Pin</button>`}
-          <button data-skip="${esc(g.id)}" type="button" class="btn btn-danger-ghost">Skip</button>
+            ? '<span class="pill pill-primary">Pinned Manually</span>'
+            : isJump
+              ? '<span class="pill pill-warning">Halftime Jump</span>'
+              : `<span class="pill pill-muted">Auto-Director #1 · ${g.total} pts</span>`}
         </div>
+
+        <div class="hero-headline-row">
+          <h1 class="hero-title">
+            ${g.away.rank ? `#${g.away.rank} ` : ''}${esc(g.away.name)}
+            <span class="mono text-primary" style="margin-inline:5px">${g.state === 'pre' ? 'at' : `${g.away.score} — ${g.home.score}`}</span>
+            ${g.home.rank ? `#${g.home.rank} ` : ''}${esc(g.home.name)}
+          </h1>
+          <span>${statusChip(g)}</span>
+        </div>
+
+        <p class="hero-sub truncate">
+          ${esc(g.note)} · <strong style="color:var(--fg)">${esc(stream.name)}</strong> (${esc(stream.quality)} · ${esc(stream.bitrate)}) · <span class="text-success">1/1 IPTV Slot Shared (Apple TV + Web)</span>
+        </p>
       </div>
 
-      ${isJump && decision.pausedPrimary ? `
-        <div class="halftime-ribbon tint-warning">
-          <div>
-            <strong class="text-warning">⏸ HALFTIME JUMP:</strong>
-            Paused #1 <strong>${esc(decision.pausedPrimary.away.abbr)} @ ${esc(decision.pausedPrimary.home.abbr)}</strong>
-            · Auto-returning in <strong class="mono">${esc(decision.pausedPrimary.breakLeft || '10:54')}</strong>
-          </div>
-          <button id="btn-end-ht-inline" type="button" class="btn btn-sm">Return Now</button>
-        </div>
-      ` : ''}
-
-      <div class="video-canvas">
-        <svg class="video-field-svg" viewBox="0 0 800 450" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          <rect x="40" y="35" width="720" height="380" rx="14" fill="none" stroke="currentColor" stroke-width="2" />
-          <line x1="400" y1="35" x2="400" y2="415" stroke="currentColor" stroke-width="2" />
-          <circle cx="400" cy="225" r="56" fill="none" stroke="currentColor" stroke-width="2" />
-          <rect x="40" y="135" width="90" height="180" fill="none" stroke="currentColor" stroke-width="2" />
-          <rect x="670" y="135" width="90" height="180" fill="none" stroke="currentColor" stroke-width="2" />
-        </svg>
-
-        <div class="video-top-row">
-          <span class="hud-chip mono">VA-API HD 530 · Seamless Hub</span>
-        </div>
-
-        <div class="video-center">
-          <button id="btn-play-toggle-center" type="button" class="play-circle" aria-label="${state.playing ? 'Pause stream' : 'Resume live stream'}">
-            ${state.playing ? '⏸' : '▶'}
-          </button>
-          <span class="hud-chip">${state.playing ? 'Mock Live Video Feed · Click to Pause' : 'Stream Paused · Live DVR Buffer Active'}</span>
-        </div>
-
-        <div class="video-transport">
-          <div class="bar-track thin"><div class="bar-fill" style="width:${Math.max(8, g.gameProgress)}%;background:var(--primary)"></div></div>
-          <div class="transport-row">
-            <div style="display:flex;align-items:center;gap:8px">
-              <button id="btn-play-toggle" type="button" class="btn btn-sm">${state.playing ? '⏸ Pause' : '▶ Live'}</button>
-              <button id="btn-mute-toggle" type="button" class="btn btn-sm">${state.muted ? '🔇 Unmute' : '🔊 Mute'}</button>
-              <span class="muted hide-sm">Latency -2.4s · ${g.gameProgress}% elapsed</span>
-            </div>
-            <span class="muted">📺 Synced: Living Room Apple TV</span>
-          </div>
-        </div>
+      <div class="hero-actions">
+        <button data-xray="${esc(g.id)}" type="button" class="btn btn-content">Score X-Ray</button>
+        ${isPinned
+          ? '<button data-action="unpin" type="button" class="btn btn-primary">Resume Auto</button>'
+          : `<button data-pin="${esc(g.id)}" type="button" class="btn btn-content">Lock / Pin</button>`}
+        <button data-skip="${esc(g.id)}" type="button" class="btn btn-danger-ghost">Skip</button>
       </div>
+    </div>
 
-      <div class="source-bar">
-        <div class="source-chips">
-          <span class="muted fw-600">Stream Sources:</span>
-          ${g.streams.map((s) => {
-            const isSel = s.id === stream.id;
-            return `
-              <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
-                <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
-                <span>${esc(s.name)}</span>
-                <span style="opacity:0.78">${s.tier === 'raw' ? 'Raw PPV' : esc(s.quality)}</span>
-              </button>
-            `;
-          }).join('')}
+    ${isJump && decision.pausedPrimary ? `
+      <div class="halftime-ribbon tint-warning">
+        <div>
+          <strong class="text-warning">⏸ HALFTIME JUMP:</strong>
+          Paused #1 <strong>${esc(decision.pausedPrimary.away.abbr)} @ ${esc(decision.pausedPrimary.home.abbr)}</strong>
+          · Auto-returning in <strong class="mono">${esc(decision.pausedPrimary.breakLeft || '10:54')}</strong>
         </div>
-        <span class="muted">${esc(stream.note)}</span>
+        <button id="btn-end-ht-inline" type="button" class="btn btn-sm">Return Now</button>
       </div>
-    </section>
+    ` : ''}
+  `;
+}
+
+function renderSourceBar(decision) {
+  const g = decision.active;
+  if (!g) return '';
+  const stream = getActiveStream(g, state.selectedStreamByGame);
+  return `
+    <div class="source-bar">
+      <div class="source-chips">
+        <span class="muted fw-600">Stream Sources:</span>
+        ${g.streams.map((s) => {
+          const isSel = s.id === stream.id;
+          return `
+            <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
+              <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
+              <span>${esc(s.name)}</span>
+              <span style="opacity:0.78">${s.tier === 'raw' ? 'Raw PPV' : esc(s.quality)}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <span class="muted">${esc(stream.note)}</span>
+    </div>
   `;
 }
 
@@ -634,7 +607,28 @@ function applyTheme(theme) {
   try { localStorage.setItem('smart-sports-theme', theme); } catch (_) {}
 }
 
+let layoutReady = false;
+function ensureLayout() {
+  if (layoutReady) return;
+  document.getElementById('app-root').innerHTML = `
+    <div id="theater-grid" class="theater-grid">
+      <div class="min-w-0">
+        <section class="card">
+          <div id="hero-header-slot"></div>
+          <div id="live-player-slot"></div>
+          <div id="source-bar-slot"></div>
+        </section>
+      </div>
+      <aside id="rail-slot" class="min-w-0"></aside>
+    </div>
+    <div id="matchboard-slot"></div>
+  `;
+  mountLivePlayer(document.getElementById('live-player-slot'));
+  layoutReady = true;
+}
+
 function render() {
+  ensureLayout();
   const decision = evaluateDirector(MOCK_GAMES, state);
   const universe = filterUniverse(MOCK_GAMES, state);
 
@@ -657,13 +651,12 @@ function render() {
   const wideBtn = document.getElementById('btn-theater-wide');
   if (wideBtn) wideBtn.textContent = state.theaterWide ? 'Split Rail View' : 'Theater Wide';
 
-  document.getElementById('app-root').innerHTML = `
-    <div class="theater-grid ${state.theaterWide ? 'wide' : ''}">
-      <div class="min-w-0">${renderHeroTheaterCard(decision)}</div>
-      <aside class="min-w-0">${renderBrainAndHistory(decision)}</aside>
-    </div>
-    ${renderSportsurgeList(decision, universe)}
-  `;
+  const grid = document.getElementById('theater-grid');
+  if (grid) grid.className = `theater-grid ${state.theaterWide ? 'wide' : ''}`;
+  document.getElementById('hero-header-slot').innerHTML = renderHeroHeader(decision);
+  document.getElementById('source-bar-slot').innerHTML = renderSourceBar(decision);
+  document.getElementById('rail-slot').innerHTML = renderBrainAndHistory(decision);
+  document.getElementById('matchboard-slot').innerHTML = renderSportsurgeList(decision, universe);
 }
 
 document.addEventListener('click', (e) => {
@@ -671,8 +664,6 @@ document.addEventListener('click', (e) => {
   if (target.id === 'btn-sim-ht' || target.id === 'btn-end-ht-inline') { toggleSimHalftime(); return; }
   if (target.id === 'btn-reset-auto') { resetToAuto(); return; }
   if (target.id === 'btn-theater-wide') { state.theaterWide = !state.theaterWide; render(); return; }
-  if (target.id === 'btn-play-toggle' || target.id === 'btn-play-toggle-center') { state.playing = !state.playing; render(); return; }
-  if (target.id === 'btn-mute-toggle') { state.muted = !state.muted; render(); return; }
   if (target.id === 'toggle-filtered') { state.showFiltered = !state.showFiltered; render(); return; }
   if (target.id === 'close-xray') { document.getElementById('xray-dialog').close(); return; }
   if (target.id === 'btn-theme') {
