@@ -27,7 +27,7 @@ def main():
             run(compose + ['up', '-d', '--no-build', '--wait', '--wait-timeout', '120'], 150)
             frontend = subprocess.check_output(compose + ['ps', '-q', 'smart-sports-frontend'], text=True).strip()
             address = json.loads(subprocess.check_output(['docker', 'inspect', frontend]))[0]['NetworkSettings']['Networks']['lockdev-apps-ingress']['IPAddress']
-            for path in ['/healthz', '/', '/styles.css', '/app.js', '/player.js', '/vendor/mpegts.js', '/mock-data.js', '/director.js']:
+            for path in ['/healthz', '/', '/styles.css', '/app.js', '/live-client.js', '/player.js', '/vendor/mpegts.js', '/mock-data.js', '/director.js']:
                 with urllib.request.urlopen(f'http://{address}:8080{path}', timeout=5) as response:
                     assert response.status == 200, f'Unexpected status for {path}: {response.status}'
                     assert response.headers.get('X-Content-Type-Options') == 'nosniff'

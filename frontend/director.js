@@ -4,7 +4,7 @@ export function calcTotal(game) {
 }
 
 export function getActiveStream(game, selectedStreamByGame = {}) {
-  const chosenId = selectedStreamByGame[game.id];
+  const chosenId = selectedStreamByGame[game.id] || game.selectedStreamId;
   return game.streams.find((s) => s.id === chosenId) || game.streams[0];
 }
 
@@ -71,9 +71,9 @@ export function filterUniverse(games, state) {
   const rankedMap = new Map(getRankedLiveGames(games, state).map((g) => [g.id, g]));
   let list = games.map((g) => rankedMap.get(g.id) || {
     ...g,
-    total: calcTotal(g),
-    isSkipped: state.skippedIds.has(g.id),
-    isPinned: state.pinnedGameId === g.id
+    total: typeof g.total === 'number' ? g.total : calcTotal(g),
+    isSkipped: Boolean(g.isSkipped || state.skippedIds.has(g.id)),
+    isPinned: Boolean(g.isPinned || state.pinnedGameId === g.id)
   });
 
   const q = (state.search || '').trim().toLowerCase();
