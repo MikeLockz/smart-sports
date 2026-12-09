@@ -440,6 +440,40 @@ button, input, select {
   max-width: 46ch;
 }
 
+.live-stats-hud {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 6;
+  min-width: 210px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(5, 8, 15, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.live-stats-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.live-stats-row span {
+  color: #94a3b8;
+}
+
+.live-stats-row strong {
+  color: #f8fafc;
+  font-weight: 600;
+  text-align: right;
+}
+
 .live-control-bar {
   display: flex;
   flex-wrap: wrap;

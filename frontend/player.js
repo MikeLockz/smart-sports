@@ -100,6 +100,54 @@ function createEl(tag, attrs = {}, ...children) {
   return el;
 }
 
+export function buildPlayerConfig({ workerSupported = typeof Worker === 'function' } = {}) {
+  return {
+    enableWorker: Boolean(workerSupported),
+    enableStashBuffer: true,
+    stashInitialSize: 384 * 1024,
+    lazyLoad: false,
+    autoCleanupSourceBuffer: true,
+    autoCleanupMaxBackwardDuration: 30,
+    autoCleanupMinBackwardDuration: 15,
+    liveBufferLatencyChasing: true,
+    liveBufferLatencyChasingOnPaused: false,
+    liveBufferLatencyMaxLatency: 6.0,
+    liveBufferLatencyMinRemain: 2.0,
+    liveSync: false
+  };
+}
+
+export function computeBufferAhead(buffered, currentTime) {
+  if (!buffered || typeof buffered.length !== 'number' || buffered.length === 0) return 0;
+  const t = Number(currentTime || 0);
+  for (let i = 0; i < buffered.length; i++) {
+    const start = buffered.start(i);
+    const end = buffered.end(i);
+    if (t >= start - 0.25 && t <= end + 0.25) {
+      return Math.max(0, Math.round((end - t) * 100) / 100);
+    }
+  }
+  const lastEnd = buffered.end(buffered.length - 1);
+  return Math.max(0, Math.round((lastEnd - t) * 100) / 100);
+}
+
+export function formatStatsSummary(stats = {}) {
+  const kbps = Number.isFinite(stats.speedKbps) ? `${Math.round(stats.speedKbps)} kbps` : '—';
+  const buf = Number.isFinite(stats.bufferSec) ? `${stats.bufferSec.toFixed(2)}s` : '—';
+  const dropped = Number(stats.droppedFrames || 0);
+  const total = Number(stats.totalFrames || 0);
+  const stalls = Number(stats.stallCount || 0);
+  const res = stats.resolution || '—';
+  const codecs = [stats.videoCodec, stats.audioCodec].filter(Boolean).join(' / ') || '—';
+  return {
+    bitrate: kbps,
+    buffer: buf,
+    frames: total > 0 ? `${dropped} / ${total}` : `${dropped}`,
+    stalls: `${stalls}${stats.lastStallMs ? ` (last ${Math.round(stats.lastStallMs)}ms)` : ''}`,
+    media: `${res} · ${codecs}`
+  };
+}
+
 export function mountLivePlayer(mountEl) {
   if (!mountEl) return null;
 
@@ -109,8 +157,47 @@ export function mountLivePlayer(mountEl) {
   let activeChannelId = SMART_SPORTS_CHANNEL_ID;
   let activeChannelName = 'Smart Sports';
   let switchTimer = null;
+  let telemetryTimer = null;
+  let hudTimer = null;
   let isStopped = false;
   let loadSeq = 0;
+  let statsVisible = false;
+
+  const diag = {
+    startedAt: 0,
+    hasPlayed: false,
+    speedKbps: 0,
+    bufferSec: 0,
+    droppedFrames: 0,
+    lastReportedDropped: 0,
+    totalFrames: 0,
+    stallCount: 0,
+    stallStartedAt: 0,
+    lastStallMs: 0,
+    recoverCount: 0,
+    videoCodec: '',
+    audioCodec: '',
+    resolution: '',
+    lastEvent: 'init'
+  };
+
+  function resetDiag() {
+    diag.startedAt = Date.now();
+    diag.hasPlayed = false;
+    diag.speedKbps = 0;
+    diag.bufferSec = 0;
+    diag.droppedFrames = 0;
+    diag.lastReportedDropped = 0;
+    diag.totalFrames = 0;
+    diag.stallCount = 0;
+    diag.stallStartedAt = 0;
+    diag.lastStallMs = 0;
+    diag.recoverCount = 0;
+    diag.videoCodec = '';
+    diag.audioCodec = '';
+    diag.resolution = '';
+    diag.lastEvent = 'tuning';
+  }
 
   const video = createEl('video', {
     id: 'live-video',
@@ -145,6 +232,13 @@ export function mountLivePlayer(mountEl) {
     text: '↻ Reconnect'
   });
 
+  const statsBtn = createEl('button', {
+    type: 'button',
+    className: 'btn btn-sm',
+    'aria-pressed': 'false',
+    text: 'Stats'
+  });
+
   const channelLabel = createEl('label', {
     for: 'live-channel-select',
     className: 'visually-hidden',
@@ -172,12 +266,15 @@ export function mountLivePlayer(mountEl) {
     overlayBtn
   );
 
-  const stage = createEl('div', { className: 'live-video-stage' }, video, overlay);
+  const statsHud = createEl('div', { className: 'live-stats-hud', 'aria-live': 'off' });
+  statsHud.hidden = true;
+
+  const stage = createEl('div', { className: 'live-video-stage' }, video, statsHud, overlay);
   const controlBar = createEl(
     'div',
     { className: 'live-control-bar' },
     createEl('div', { className: 'live-control-group' }, statusChip, channelLabel, channelSelect),
-    createEl('div', { className: 'live-control-group' }, unmuteBtn, stopPlayBtn, retryBtn)
+    createEl('div', { className: 'live-control-group' }, unmuteBtn, stopPlayBtn, retryBtn, statsBtn)
   );
 
   const wrapper = createEl('div', { className: 'live-player-shell' }, stage, controlBar);
@@ -213,10 +310,79 @@ export function mountLivePlayer(mountEl) {
     stopPlayBtn.textContent = isStopped ? '▶ Watch Live' : '■ Stop';
   }
 
+  function sampleVideoQuality() {
+    diag.bufferSec = computeBufferAhead(video.buffered, video.currentTime);
+    if (typeof video.getVideoPlaybackQuality === 'function') {
+      const q = video.getVideoPlaybackQuality();
+      if (q) {
+        if (Number.isFinite(q.droppedVideoFrames)) diag.droppedFrames = q.droppedVideoFrames;
+        if (Number.isFinite(q.totalVideoFrames)) diag.totalFrames = q.totalVideoFrames;
+      }
+    }
+    if (video.videoWidth > 0 && video.videoHeight > 0) {
+      diag.resolution = `${video.videoWidth}x${video.videoHeight}`;
+    }
+  }
+
+  function renderStatsHud() {
+    if (!statsVisible) return;
+    sampleVideoQuality();
+    const s = formatStatsSummary(diag);
+    statsHud.replaceChildren(
+      createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Channel' }), createEl('strong', { text: `${activeChannelName} (#${activeChannelId})` })),
+      createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Bitrate' }), createEl('strong', { text: s.bitrate })),
+      createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Buffer' }), createEl('strong', { text: s.buffer })),
+      createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Dropped' }), createEl('strong', { text: s.frames })),
+      createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Stalls' }), createEl('strong', { text: s.stalls })),
+      createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Media' }), createEl('strong', { text: s.media })),
+      createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Event' }), createEl('strong', { text: diag.lastEvent }))
+    );
+  }
+
+  function sendTelemetry(event, extra = {}) {
+    sampleVideoQuality();
+    diag.lastEvent = event;
+    const droppedDelta = Math.max(0, diag.droppedFrames - diag.lastReportedDropped);
+    diag.lastReportedDropped = diag.droppedFrames;
+    const payload = {
+      event,
+      client: 'smart-sports',
+      channelId: activeChannelId,
+      speedKbps: Math.round(diag.speedKbps || 0),
+      bufferSec: diag.bufferSec,
+      droppedFrames: diag.droppedFrames,
+      droppedFramesDelta: droppedDelta,
+      totalFrames: diag.totalFrames,
+      stallCount: diag.stallCount,
+      uptimeSec: diag.startedAt ? Math.round((Date.now() - diag.startedAt) / 100) / 10 : 0,
+      videoCodec: diag.videoCodec || undefined,
+      audioCodec: diag.audioCodec || undefined,
+      resolution: diag.resolution || undefined,
+      ...extra
+    };
+    try {
+      fetch('/api/playback/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true
+      }).catch(() => {});
+    } catch (_) {}
+    renderStatsHud();
+  }
+
   function destroyEngine() {
     if (switchTimer) {
       clearTimeout(switchTimer);
       switchTimer = null;
+    }
+    if (telemetryTimer) {
+      clearInterval(telemetryTimer);
+      telemetryTimer = null;
+    }
+    if (hudTimer) {
+      clearInterval(hudTimer);
+      hudTimer = null;
     }
     if (mpegtsPlayer) {
       try {
@@ -303,6 +469,7 @@ export function mountLivePlayer(mountEl) {
 
     const launch = () => {
       if (seq !== loadSeq || isStopped) return;
+      resetDiag();
       try {
         mpegtsPlayer = mpegts.createPlayer(
           {
@@ -310,19 +477,43 @@ export function mountLivePlayer(mountEl) {
             isLive: true,
             url
           },
-          {
-            enableWorker: false,
-            enableStashBuffer: false,
-            lazyLoad: false,
-            liveBufferLatencyChasing: true,
-            liveBufferLatencyMaxLatency: 3.5,
-            liveBufferLatencyMinRemain: 0.8
-          }
+          buildPlayerConfig()
         );
+
+        mpegtsPlayer.on(mpegts.Events.MEDIA_INFO, (info) => {
+          if (seq !== loadSeq || isStopped || !info) return;
+          diag.videoCodec = String(info.videoCodec || '').slice(0, 32);
+          diag.audioCodec = String(info.audioCodec || '').slice(0, 32);
+          if (info.width && info.height) diag.resolution = `${info.width}x${info.height}`;
+          sendTelemetry('media_info');
+        });
+
+        mpegtsPlayer.on(mpegts.Events.STATISTICS_INFO, (info) => {
+          if (seq !== loadSeq || isStopped || !info) return;
+          if (Number.isFinite(info.speed)) {
+            diag.speedKbps = Math.round(info.speed * 8);
+          }
+          if (Number.isFinite(info.droppedFrames) && info.droppedFrames > diag.droppedFrames) {
+            diag.droppedFrames = info.droppedFrames;
+          }
+        });
+
+        if (mpegts.Events.RECOVERED_EARLY_EOF) {
+          mpegtsPlayer.on(mpegts.Events.RECOVERED_EARLY_EOF, () => {
+            if (seq !== loadSeq || isStopped) return;
+            diag.recoverCount++;
+            sendTelemetry('recover');
+          });
+        }
 
         mpegtsPlayer.on(mpegts.Events.ERROR, (errorType, errorDetail, errorInfo) => {
           if (seq !== loadSeq || isStopped) return;
           const statusCode = errorInfo?.code || errorDetail?.code || 0;
+          sendTelemetry('error', {
+            statusCode,
+            errorType: String(errorType || 'Error').slice(0, 48),
+            errorDetail: String(typeof errorDetail === 'string' ? errorDetail : (errorInfo?.msg || 'unknown')).slice(0, 64)
+          });
           const msg = describeStreamError({
             statusCode,
             channelId: activeChannelId,
@@ -332,6 +523,20 @@ export function mountLivePlayer(mountEl) {
           setStatus('error', statusCode === 404 ? 'Off-Air' : statusCode === 409 ? 'Slot Busy' : 'Stream Error');
           showOverlay(activeChannelName, msg, { showRetry: true });
         });
+
+        telemetryTimer = setInterval(() => {
+          if (seq !== loadSeq || isStopped || !diag.hasPlayed) return;
+          sendTelemetry('periodic');
+        }, 30000);
+
+        hudTimer = setInterval(() => {
+          if (seq !== loadSeq || isStopped) return;
+          sampleVideoQuality();
+          renderStatsHud();
+          if (diag.hasPlayed && (diag.droppedFrames - diag.lastReportedDropped) >= 20) {
+            sendTelemetry('periodic');
+          }
+        }, 1000);
 
         mpegtsPlayer.attachMediaElement(video);
         mpegtsPlayer.load();
@@ -366,14 +571,46 @@ export function mountLivePlayer(mountEl) {
     const prefix = activeChannelId === SMART_SPORTS_CHANNEL_ID ? 'LIVE' : 'LIVE';
     setStatus('live', `${prefix} · ${activeChannelName}`);
     syncAudioUi();
+    if (!diag.hasPlayed) {
+      diag.hasPlayed = true;
+      diag.stallStartedAt = 0;
+      sendTelemetry('playing');
+    } else if (diag.stallStartedAt > 0) {
+      const stallMs = Date.now() - diag.stallStartedAt;
+      diag.stallStartedAt = 0;
+      diag.lastStallMs = stallMs;
+      if (stallMs >= 300) {
+        sendTelemetry('stall', { stallMs });
+      }
+    }
   });
 
   video.addEventListener('waiting', () => {
     if (isStopped || !mpegtsPlayer) return;
     setStatus('loading', `Buffering ${activeChannelName}…`);
+    if (diag.hasPlayed && diag.stallStartedAt === 0) {
+      diag.stallStartedAt = Date.now();
+      diag.stallCount++;
+    }
+  });
+
+  video.addEventListener('stalled', () => {
+    if (isStopped || !mpegtsPlayer || !diag.hasPlayed) return;
+    if (diag.stallStartedAt === 0) {
+      diag.stallStartedAt = Date.now();
+      diag.stallCount++;
+    }
   });
 
   video.addEventListener('volumechange', syncAudioUi);
+
+  statsBtn.addEventListener('click', () => {
+    statsVisible = !statsVisible;
+    statsHud.hidden = !statsVisible;
+    statsBtn.setAttribute('aria-pressed', statsVisible ? 'true' : 'false');
+    statsBtn.className = statsVisible ? 'btn btn-sm btn-primary' : 'btn btn-sm';
+    renderStatsHud();
+  });
 
   unmuteBtn.addEventListener('click', () => {
     video.muted = !video.muted;
@@ -385,6 +622,7 @@ export function mountLivePlayer(mountEl) {
     if (isStopped) {
       startStream(activeChannelId);
     } else {
+      if (diag.hasPlayed) sendTelemetry('stop');
       isStopped = true;
       loadSeq++;
       destroyEngine();
