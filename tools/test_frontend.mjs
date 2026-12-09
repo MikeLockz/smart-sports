@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { SPORTS } from '../frontend/sports-meta.js';
+import { SPORTS, isTier2Sport } from '../frontend/sports-meta.js';
 import { calcTotal, evaluateDirector, filterUniverse, countLiveBySport, countGamesBySport } from '../frontend/director.js';
 import {
   SMART_SPORTS_CHANNEL_ID,
   buildStreamUrl,
+  resolveStreamUrl,
   pickInitialChannel,
   describeStreamError,
   buildPlayerConfig,
@@ -158,7 +159,9 @@ test('universe filters by my teams, sport, stream tier, and search query', () =>
   assert.equal(search.length, 1);
   assert.equal(search[0].id, 'f1-abu-dhabi');
 
-  assert.equal(SPORTS.length, 10);
+  assert.equal(SPORTS.length, 24);
+  assert.equal(SPORTS.filter((s) => s.tier === 'prime').length, 8);
+  assert.equal(SPORTS.filter((s) => s.tier === 'tier2').length, 14);
   assert.equal(countLiveBySport(FIXTURE_GAMES, 'all'), 3);
   assert.equal(countGamesBySport(FIXTURE_GAMES, 'all'), 4);
   assert.equal(countGamesBySport(FIXTURE_GAMES, 'cfb'), 1);
@@ -178,6 +181,9 @@ test('production frontend excludes test and placebo UI elements', () => {
 test('player URL builder validates numeric channel IDs only', () => {
   assert.equal(buildStreamUrl('990001'), '/live/lockdev/managed/990001.ts');
   assert.equal(buildStreamUrl(18), '/live/lockdev/managed/18.ts');
+  assert.equal(resolveStreamUrl('990001', 'https://sports.lockdev.com'), 'https://sports.lockdev.com/live/lockdev/managed/990001.ts');
+  assert.equal(resolveStreamUrl('990001', 'https://sports.lockdev.com/'), 'https://sports.lockdev.com/live/lockdev/managed/990001.ts');
+  assert.equal(resolveStreamUrl('990001', null), '/live/lockdev/managed/990001.ts');
   assert.equal(buildStreamUrl('../etc/passwd'), null);
   assert.equal(buildStreamUrl(''), null);
 });
@@ -431,4 +437,52 @@ test('createLiveSportsClient uses SSE real-time updates and falls back gracefull
   assert.equal(received.at(-1).targetChannelId, '1');
 
   client.stop();
+});
+
+test('Tier 2 sports metadata and normalizeDirectorState expose tier2Active and sportTier', () => {
+  const tier2Ids = SPORTS.filter((s) => s.tier === 'tier2').map((s) => s.id);
+  for (const id of ['soccer', 'rugby', 'cricket', 'tennis', 'golf', 'afl', 'wbball', 'motorsport', 'cbase', 'csoft', 'altfb', 'lax', 'chockey', 'vball']) {
+    assert.ok(tier2Ids.includes(id), `Expected Tier 2 sport ${id}`);
+    assert.equal(isTier2Sport(id), true);
+  }
+  assert.equal(isTier2Sport('nfl'), false);
+
+  const vm = normalizeDirectorState({
+    available: true,
+    revision: 5,
+    status: 'live',
+    tier2Active: true,
+    tier2HiddenCount: 0,
+    switchToken: '5:32',
+    activeGame: {
+      gameId: 'soccer:epl1',
+      sport: 'soccer',
+      sportTier: 'tier2',
+      state: 'in',
+      shortName: 'BRE @ FUL',
+      channelId: '32',
+      channelName: 'USA Network',
+      score: 45,
+      breakdown: { sport: 15, matchup: 25, buzz: 5 }
+    },
+    topGames: [
+      {
+        gameId: 'soccer:epl1',
+        sport: 'soccer',
+        sportTier: 'tier2',
+        state: 'in',
+        shortName: 'BRE @ FUL',
+        channelId: '32',
+        channelName: 'USA Network',
+        score: 45,
+        breakdown: { sport: 15, matchup: 25, buzz: 5 }
+      }
+    ],
+    skippedGames: [],
+    upcomingGames: [],
+    excludedGames: []
+  });
+  assert.equal(vm.tier2Active, true);
+  assert.equal(vm.active.sport, 'soccer');
+  assert.equal(vm.active.sportTier, 'tier2');
 });

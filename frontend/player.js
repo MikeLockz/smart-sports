@@ -21,6 +21,15 @@ export function buildStreamUrl(channelId) {
   return `/live/lockdev/managed/${id}.ts`;
 }
 
+export function resolveStreamUrl(channelId, baseOrigin = globalThis.location?.origin) {
+  const path = buildStreamUrl(channelId);
+  if (!path) return null;
+  if (baseOrigin && /^https?:\/\//i.test(baseOrigin)) {
+    return `${baseOrigin.replace(/\/+$/, '')}${path}`;
+  }
+  return path;
+}
+
 export function pickInitialChannel({ sportsState, channels = [] } = {}) {
   if (sportsState && sportsState.available && sportsState.status !== 'off_air') {
     const label = sportsState.activeGame?.shortName
@@ -441,7 +450,7 @@ export function mountLivePlayer(mountEl) {
   }
 
   function startStream(channelId, { delayMs = 0 } = {}) {
-    const url = buildStreamUrl(channelId);
+    const url = resolveStreamUrl(channelId);
     if (!url) return;
 
     const seq = ++loadSeq;
@@ -476,6 +485,8 @@ export function mountLivePlayer(mountEl) {
           {
             type: 'mpegts',
             isLive: true,
+            cors: false,
+            withCredentials: true,
             url
           },
           buildPlayerConfig()

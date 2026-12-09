@@ -1,4 +1,4 @@
-import { SPORTS } from './sports-meta.js';
+import { SPORTS, isTier2Sport } from './sports-meta.js';
 import { calcTotal, getActiveStream, filterUniverse, countGamesBySport } from './director.js';
 import {
   createLiveSportsClient,
@@ -59,6 +59,8 @@ function getViewModel() {
       available: false,
       loading: state.transport === 'connecting',
       status: 'loading',
+      tier2Active: false,
+      tier2HiddenCount: 0,
       active: null,
       pausedPrimary: null,
       runnerUp: null,
@@ -363,7 +365,7 @@ function renderHeroHeader(vm) {
           <p class="hero-sub">
             ${nxt
               ? `Next up: <strong style="color:var(--fg)">${esc(nxt.name || nxt.shortName)}</strong> · ${esc(formatUpcomingStart(nxt.startTime))} on <strong style="color:var(--fg)">${esc(nxt.channelName || 'TBD')}</strong>`
-              : 'Stream idle (0% VA-API CPU) · Monitoring all 8 sports automatically'}
+              : 'Stream idle (0% VA-API CPU) · Monitoring Prime + Tier 2 sports automatically'}
           </p>
         </div>
         ${allSkipped
@@ -384,6 +386,7 @@ function renderHeroHeader(vm) {
         <div class="hero-badges">
           <span class="pill ${isPregame ? 'pill-primary' : 'pill-error'}"><span class="dot ${isPregame ? 'dot-primary' : 'dot-error'} live-dot"></span>${isPregame ? 'PREGAME' : 'NOW PLAYING'}</span>
           ${sportBadge(g.sport)}
+          ${g.sportTier === 'tier2' ? '<span class="pill pill-primary">Tier 2</span>' : ''}
           ${g.isFavorite ? favBadge(g.favLabel) : ''}
           ${isPinned
             ? '<span class="pill pill-primary">Pinned Manually</span>'
@@ -572,6 +575,7 @@ function renderSportsurgeList(vm, universe) {
       <div class="matchboard-controls">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <h2 class="section-title" style="font-size:15px">Live Universe Matchboard</h2>
+          ${vm.tier2Active ? '<span class="badge tint-primary">Tier 2 Active</span>' : ''}
           <span class="muted" style="font-size:12px">${universe.length} games · Click any row for streams &amp; controls</span>
         </div>
 
@@ -591,7 +595,11 @@ function renderSportsurgeList(vm, universe) {
       </div>
 
       <div class="sport-strip" role="tablist" aria-label="Filter by sport">
-        ${SPORTS.map((s) => {
+        ${SPORTS.filter((s) => {
+          if (s.tier !== 'tier2') return true;
+          if (!vm.tier2Active) return false;
+          return countGamesBySport(vm.games, s.id) > 0 || state.sportFilter === s.id;
+        }).map((s) => {
           const count = countGamesBySport(vm.games, s.id);
           const selected = state.sportFilter === s.id;
           return `
@@ -785,6 +793,9 @@ function ensureLayout() {
 function render() {
   ensureLayout();
   const vm = getViewModel();
+  if (!vm.tier2Active && isTier2Sport(state.sportFilter)) {
+    state.sportFilter = 'all';
+  }
   const filterState = {
     ...state,
     pinnedGameId: vm.pinnedGameId,
