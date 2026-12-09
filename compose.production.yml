@@ -1,0 +1,27 @@
+name: smart-sports
+services:
+  smart-sports-frontend:
+    image: ${SMART_SPORTS_FRONTEND_IMAGE:?exact approved digest required}
+    restart: unless-stopped
+    user: '101:101'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: ['/tmp:size=32m,mode=1777']
+    networks: [ingress]
+    mem_limit: 128m
+    cpus: 0.25
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/healthz']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: '3'
+networks:
+  ingress:
+    external: true
+    name: lockdev-apps-ingress

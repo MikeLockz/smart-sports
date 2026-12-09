@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Sports · LockDev</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">SS</div>
+        <span class="brand-title">Smart Sports</span>
+        <span class="brand-sub hide-sm">CH 990001</span>
+        <span id="nav-mode-pill" class="pill pill-success"></span>
+        <span class="pill pill-muted hide-sm" title="Currently powered by mock slate data">Mock Data</span>
+      </div>
+
+      <div class="toolbar-actions">
+        <button id="btn-sim-ht" type="button" class="btn btn-surface">Simulate Halftime</button>
+        <button id="btn-theater-wide" type="button" class="btn btn-surface show-lg">Theater Wide</button>
+        <button id="btn-reset-auto" type="button" class="btn btn-surface">Back to Auto</button>
+        <button id="btn-theme" type="button" class="btn btn-surface" aria-label="Toggle light or dark theme">Light</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="app-root" class="container main-stack"></main>
+
+  <div id="toast" role="status" aria-live="polite" class="toast hidden"></div>
+
+  <dialog id="xray-dialog" class="xray-dialog">
+    <div id="xray-content" class="xray-inner"></div>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

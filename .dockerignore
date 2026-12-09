@@ -1,0 +1,6 @@
+*
+!frontend/
+!frontend/**
+!deployment/
+!deployment/nginx.conf
+!Dockerfile.frontend

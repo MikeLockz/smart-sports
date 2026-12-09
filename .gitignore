@@ -1,0 +1,8 @@
+.DS_Store
+__pycache__/
+*.pyc
+release.json
+release.intoto.jsonl
+release-notes.txt
+evidence/
+.venv/

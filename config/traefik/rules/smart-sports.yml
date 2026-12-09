@@ -1,0 +1,14 @@
+http:
+  routers:
+    smart-sports-apps:
+      rule: Host(`sports.lockdev.com`)
+      entryPoints: [websecure]
+      middlewares: [apps-lan-tailnet, apps-headers]
+      service: smart-sports-apps
+      tls:
+        certResolver: letsencrypt
+  services:
+    smart-sports-apps:
+      loadBalancer:
+        servers:
+          - url: http://smart-sports-frontend:8080

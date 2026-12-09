@@ -1,0 +1,65 @@
+name: Application checks
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  application-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.22.3'
+      - name: Check frontend syntax and run director unit tests
+        run: |
+          node --check frontend/mock-data.js
+          node --check frontend/director.js
+          node --check frontend/app.js
+          node --test tools/test_frontend.mjs
+  image-build-components:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {component: frontend, dockerfile: Dockerfile.frontend}
+    name: image-build-${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+        with:
+          version: v0.39.1
+      - name: Build code-only amd64 image without publishing
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          COMPONENT: ${{ matrix.component }}
+        run: docker buildx build --platform linux/amd64 --load -f "$DOCKERFILE" -t "smart-sports-check:$COMPONENT" .
+  image-build:
+    runs-on: ubuntu-24.04
+    needs: [image-build-components]
+    if: always()
+    timeout-minutes: 15
+    steps:
+      - env:
+          RESULT: ${{ needs.image-build-components.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+        with:
+          version: v0.39.1
+      - name: Start the real production Compose on isolated ingress network
+        run: python3 tools/test_production_compose.py
