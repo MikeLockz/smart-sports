@@ -8,7 +8,7 @@ http:
       tls:
         certResolver: letsencrypt
     smart-sports-api:
-      rule: Host(`sports.lockdev.com`) && (Path(`/api/sports/state`) || Path(`/api/sports/events`) || Path(`/api/sports/control`) || Path(`/api/playback/status`) || Path(`/api/xtream`) || PathPrefix(`/live/lockdev/managed/`))
+      rule: Host(`sports.lockdev.com`) && (Path(`/api/sports/state`) || Path(`/api/sports/events`) || Path(`/api/sports/control`) || Path(`/api/playback/status`) || Path(`/api/playback/telemetry`) || Path(`/api/xtream`) || PathPrefix(`/live/lockdev/managed/`))
       priority: 100
       entryPoints: [websecure]
       middlewares: [apps-lan-tailnet, apps-headers]

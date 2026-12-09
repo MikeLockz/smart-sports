@@ -6,7 +6,10 @@ import {
   SMART_SPORTS_CHANNEL_ID,
   buildStreamUrl,
   pickInitialChannel,
-  describeStreamError
+  describeStreamError,
+  buildPlayerConfig,
+  computeBufferAhead,
+  formatStatsSummary
 } from '../frontend/player.js';
 import {
   normalizeDirectorState,
@@ -108,6 +111,42 @@ test('player error descriptions distinguish off-air, busy slot, and upstream err
 
   const busy = describeStreamError({ statusCode: 409, channelId: '18' });
   assert.match(busy, /in use/i);
+});
+
+test('player config enables worker/stash jitter buffer and relaxes live latency chasing', () => {
+  const cfg = buildPlayerConfig({ workerSupported: true });
+  assert.equal(cfg.enableWorker, true);
+  assert.equal(cfg.enableStashBuffer, true);
+  assert.ok(cfg.stashInitialSize >= 256 * 1024);
+  assert.equal(cfg.autoCleanupSourceBuffer, true);
+  assert.ok(cfg.liveBufferLatencyMaxLatency >= 5.0);
+  assert.ok(cfg.liveBufferLatencyMinRemain >= 1.5);
+  assert.equal(buildPlayerConfig({ workerSupported: false }).enableWorker, false);
+
+  const fakeBuffered = {
+    length: 2,
+    start: (i) => (i === 0 ? 0 : 10),
+    end: (i) => (i === 0 ? 4 : 13.45)
+  };
+  assert.equal(computeBufferAhead(fakeBuffered, 11.2), 2.25);
+  assert.equal(computeBufferAhead({ length: 0 }, 5), 0);
+
+  const summary = formatStatsSummary({
+    speedKbps: 6420,
+    bufferSec: 2.34,
+    droppedFrames: 3,
+    totalFrames: 1800,
+    stallCount: 1,
+    lastStallMs: 850,
+    resolution: '1920x1080',
+    videoCodec: 'avc1.64002a',
+    audioCodec: 'mp4a.40.2'
+  });
+  assert.equal(summary.bitrate, '6420 kbps');
+  assert.equal(summary.buffer, '2.34s');
+  assert.equal(summary.frames, '3 / 1800');
+  assert.match(summary.stalls, /1 \(last 850ms\)/);
+  assert.match(summary.media, /1920x1080/);
 });
 
 test('normalizeDirectorState maps enriched sports-director payloads, multi-stream options, and upcoming slate', () => {
