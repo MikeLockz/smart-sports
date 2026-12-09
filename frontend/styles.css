@@ -71,6 +71,7 @@ button, input, select {
   color: inherit;
 }
 
+[hidden],
 .hidden { display: none !important; }
 .visually-hidden {
   position: absolute;
@@ -220,7 +221,9 @@ button, input, select {
   transition: border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
 }
 
-.btn:hover { border-color: var(--primary); }
+.btn:hover:not(:disabled) { border-color: var(--primary); }
+.btn:disabled { opacity: 0.72; cursor: default; }
+.btn-primary:disabled { opacity: 1; cursor: default; }
 .btn-surface { background: var(--card); }
 .btn-content { background: var(--content); }
 .btn-secondary { background: var(--secondary); color: var(--secondary-fg); }
@@ -295,88 +298,6 @@ button, input, select {
 .halftime-ribbon {
   padding: 8px 16px;
   border-bottom: 1px solid var(--card-border);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-}
-
-.video-canvas {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  width: 100%;
-  background:
-    radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--primary) 22%, transparent), transparent 62%),
-    linear-gradient(180deg, color-mix(in srgb, var(--sidebar) 94%, var(--bg)), var(--sidebar));
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 14px;
-  overflow: hidden;
-}
-
-.video-field-svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0.14;
-  pointer-events: none;
-}
-
-.video-top-row { position: relative; z-index: 2; display: flex; justify-content: flex-end; }
-.hud-chip {
-  font-size: 12px;
-  padding: 3px 9px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
-  border: 1px solid var(--card-border);
-  color: var(--muted);
-}
-
-.video-center {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin-block: auto;
-}
-
-.play-circle {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--card) 84%, transparent);
-  border: 1px solid var(--border);
-  color: var(--fg);
-  font-size: 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-}
-
-.play-circle:hover { border-color: var(--primary); }
-
-.video-transport {
-  position: relative;
-  z-index: 2;
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  border: 1px solid var(--card-border);
-  border-radius: 8px;
-  padding: 8px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.transport-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -639,7 +560,13 @@ button, input, select {
   font-size: 12px;
 }
 
-.input:focus { outline: none; border-color: var(--primary); }
+.input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-color: var(--primary); }
+.btn:focus-visible,
+.sport-tab:focus-visible,
+.link-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
 .input-search { width: 210px; }
 
 .sport-strip {

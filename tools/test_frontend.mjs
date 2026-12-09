@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
-import { MOCK_GAMES, SPORTS } from '../frontend/mock-data.js';
-import { calcTotal, evaluateDirector, filterUniverse, countLiveBySport } from '../frontend/director.js';
+import { SPORTS } from '../frontend/sports-meta.js';
+import { calcTotal, evaluateDirector, filterUniverse, countLiveBySport, countGamesBySport } from '../frontend/director.js';
 import {
   SMART_SPORTS_CHANNEL_ID,
   buildStreamUrl,
@@ -18,6 +19,94 @@ import {
   formatRelativeAgo
 } from '../frontend/live-client.js';
 
+const FIXTURE_GAMES = [
+  {
+    id: 'nfl-den-kc',
+    sport: 'nfl',
+    state: 'in',
+    inBreak: false,
+    isFavorite: true,
+    favLabel: 'Denver Broncos',
+    away: { abbr: 'DEN', name: 'Denver Broncos', score: 24, record: '9-4', rank: null, isFav: true },
+    home: { abbr: 'KC', name: 'Kansas City Chiefs', score: 21, record: '11-2', rank: null, isFav: false },
+    clock: 'Q3 · 6:42',
+    gameProgress: 64,
+    htReturnMin: 11,
+    note: 'Monday Night Football',
+    stakes: 'Rivalry',
+    tier: 'marquee',
+    redditComments: 6420,
+    breakdown: { base: 100, fav: 250, conf: 10, stakes: 30, quality: 40, crunch: 28, blowout: 0, buzz: 15, pregame: 0 },
+    streams: [
+      { id: '18', name: 'ESPN', quality: '1080p60', tier: 'curated', note: 'Primary Linear' },
+      { id: 'raw:101', name: 'US| NFL Network Alt', quality: '1080p60', tier: 'raw', note: 'Tier 2 Raw PPV' }
+    ]
+  },
+  {
+    id: 'cbb-pur-msu',
+    sport: 'cbb',
+    state: 'in',
+    inBreak: false,
+    isFavorite: true,
+    favLabel: 'Purdue Basketball',
+    away: { abbr: 'PUR', name: 'Purdue Boilermakers', score: 68, record: '9-1', rank: 4, isFav: true },
+    home: { abbr: 'MSU', name: 'Michigan State', score: 66, record: '8-2', rank: 11, isFav: false },
+    clock: '2ND · 3:18',
+    gameProgress: 92,
+    htReturnMin: 13,
+    note: 'Top-15 Big Ten Clash',
+    stakes: 'Rivalry',
+    tier: 'marquee',
+    redditComments: 2710,
+    breakdown: { base: 60, fav: 200, conf: 8, stakes: 30, quality: 40, crunch: 31, blowout: 0, buzz: 10, pregame: 0 },
+    streams: [
+      { id: '44', name: 'Big Ten Network', quality: '1080p60', tier: 'curated', note: 'Curated Linear' }
+    ]
+  },
+  {
+    id: 'f1-abu-dhabi',
+    sport: 'f1',
+    state: 'in',
+    inBreak: false,
+    isFavorite: false,
+    favLabel: '',
+    away: { abbr: 'VER', name: 'M. Verstappen', score: 1, record: '', rank: 1, isFav: false },
+    home: { abbr: 'NOR', name: 'L. Norris', score: 2, record: '', rank: 2, isFav: false },
+    clock: 'Q3 · 04:18',
+    gameProgress: 78,
+    htReturnMin: 0,
+    note: 'Abu Dhabi GP Qualifying',
+    stakes: 'Qualifying',
+    tier: 'good',
+    redditComments: 2950,
+    breakdown: { base: 30, fav: 0, conf: 0, stakes: 30, quality: 25, crunch: 22, blowout: 0, buzz: 9, pregame: 0 },
+    streams: [
+      { id: '77', name: 'Sky Sports F1', quality: 'HD', tier: 'curated', note: 'Curated Linear' }
+    ]
+  },
+  {
+    id: 'cfb-pur-iu',
+    sport: 'cfb',
+    state: 'upcoming',
+    inBreak: false,
+    isFavorite: true,
+    favLabel: 'Purdue Football',
+    away: { abbr: 'PUR', name: 'Purdue Boilermakers', score: 0, record: '6-6', rank: null, isFav: true },
+    home: { abbr: 'IU', name: 'Indiana Hoosiers', score: 0, record: '10-2', rank: 9, isFav: false },
+    clock: 'TOMORROW · 1:30 PM',
+    gameProgress: 0,
+    htReturnMin: 18,
+    note: 'Old Oaken Bucket',
+    stakes: 'Rivalry',
+    tier: 'good',
+    redditComments: 0,
+    breakdown: { base: 70, fav: 175, conf: 8, stakes: 30, quality: 25, crunch: 0, blowout: 0, buzz: 5, pregame: 0 },
+    streams: [
+      { id: '44', name: 'Big Ten Network', quality: 'HD', tier: 'curated', note: 'Curated Linear' }
+    ]
+  }
+];
+
 function baseState(overrides = {}) {
   return {
     sportFilter: 'all',
@@ -26,21 +115,21 @@ function baseState(overrides = {}) {
     streamFilter: 'all',
     pinnedGameId: null,
     skippedIds: new Set(),
-    simHalftimeOnTop: false,
     ...overrides
   };
 }
 
 test('auto-director selects highest priority live favorite game', () => {
-  const decision = evaluateDirector(MOCK_GAMES, baseState());
+  const decision = evaluateDirector(FIXTURE_GAMES, baseState());
   assert.equal(decision.status, 'live');
   assert.equal(decision.active.id, 'nfl-den-kc');
   assert.equal(decision.active.total, 473);
-  assert.equal(calcTotal(MOCK_GAMES[0]), 473);
+  assert.equal(calcTotal(FIXTURE_GAMES[0]), 473);
 });
 
-test('halftime jump switches off #1 Broncos and exposes paused primary', () => {
-  const decision = evaluateDirector(MOCK_GAMES, baseState({ simHalftimeOnTop: true }));
+test('halftime jump switches off #1 game when inBreak is true and exposes paused primary', () => {
+  const withBreak = FIXTURE_GAMES.map((g) => (g.id === 'nfl-den-kc' ? { ...g, inBreak: true, clock: 'HALFTIME' } : g));
+  const decision = evaluateDirector(withBreak, baseState());
   assert.equal(decision.status, 'halftime_jump');
   assert.equal(decision.pausedPrimary.id, 'nfl-den-kc');
   assert.notEqual(decision.active.id, 'nfl-den-kc');
@@ -48,28 +137,42 @@ test('halftime jump switches off #1 Broncos and exposes paused primary', () => {
 });
 
 test('manual pin overrides auto-director and skip excludes game', () => {
-  const pinned = evaluateDirector(MOCK_GAMES, baseState({ pinnedGameId: 'cbb-pur-msu' }));
+  const pinned = evaluateDirector(FIXTURE_GAMES, baseState({ pinnedGameId: 'cbb-pur-msu' }));
   assert.equal(pinned.status, 'pinned');
   assert.equal(pinned.active.id, 'cbb-pur-msu');
 
-  const skipped = evaluateDirector(MOCK_GAMES, baseState({ skippedIds: new Set(['nfl-den-kc']) }));
+  const skipped = evaluateDirector(FIXTURE_GAMES, baseState({ skippedIds: new Set(['nfl-den-kc']) }));
   assert.notEqual(skipped.active.id, 'nfl-den-kc');
 });
 
 test('universe filters by my teams, sport, stream tier, and search query', () => {
-  const myOnly = filterUniverse(MOCK_GAMES, baseState({ sportFilter: 'my' }));
-  assert.ok(myOnly.length >= 5);
+  const myOnly = filterUniverse(FIXTURE_GAMES, baseState({ sportFilter: 'my' }));
+  assert.equal(myOnly.length, 3);
   assert.ok(myOnly.every((g) => g.isFavorite));
 
-  const rawOnly = filterUniverse(MOCK_GAMES, baseState({ streamFilter: 'raw' }));
+  const rawOnly = filterUniverse(FIXTURE_GAMES, baseState({ streamFilter: 'raw' }));
+  assert.equal(rawOnly.length, 1);
   assert.ok(rawOnly.every((g) => g.streams.some((s) => s.tier === 'raw')));
 
-  const search = filterUniverse(MOCK_GAMES, baseState({ search: 'verstappen' }));
+  const search = filterUniverse(FIXTURE_GAMES, baseState({ search: 'verstappen' }));
   assert.equal(search.length, 1);
   assert.equal(search[0].id, 'f1-abu-dhabi');
 
   assert.equal(SPORTS.length, 10);
-  assert.ok(countLiveBySport(MOCK_GAMES, 'all') >= 10);
+  assert.equal(countLiveBySport(FIXTURE_GAMES, 'all'), 3);
+  assert.equal(countGamesBySport(FIXTURE_GAMES, 'all'), 4);
+  assert.equal(countGamesBySport(FIXTURE_GAMES, 'cfb'), 1);
+});
+
+test('production frontend excludes test and placebo UI elements', () => {
+  const html = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  const appJs = fs.readFileSync(new URL('../frontend/app.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../frontend/styles.css', import.meta.url), 'utf8');
+
+  assert.doesNotMatch(html, /btn-sim-ht|Simulate Halftime/i);
+  assert.doesNotMatch(appJs, /MOCK_MODE|mock-data\.js|simHalftimeOnTop|toggleSimHalftime/);
+  assert.match(css, /\[hidden\]/);
+  assert.equal(fs.existsSync(new URL('../frontend/mock-data.js', import.meta.url)), false);
 });
 
 test('player URL builder validates numeric channel IDs only', () => {

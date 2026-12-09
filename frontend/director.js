@@ -11,18 +11,12 @@ export function getActiveStream(game, selectedStreamByGame = {}) {
 export function getRankedLiveGames(games, state) {
   return games
     .filter((g) => g.state === 'in' || g.state === 'pre')
-    .map((g) => {
-      const isSimBreak = Boolean(state.simHalftimeOnTop && g.id === 'nfl-den-kc');
-      return {
-        ...g,
-        inBreak: g.inBreak || isSimBreak,
-        breakLeft: isSimBreak ? '10:54' : g.breakLeft,
-        clock: isSimBreak ? 'HALFTIME' : g.clock,
-        total: calcTotal(g),
-        isSkipped: state.skippedIds.has(g.id),
-        isPinned: state.pinnedGameId === g.id
-      };
-    })
+    .map((g) => ({
+      ...g,
+      total: typeof g.total === 'number' ? g.total : calcTotal(g),
+      isSkipped: Boolean(g.isSkipped || state.skippedIds.has(g.id)),
+      isPinned: Boolean(g.isPinned || state.pinnedGameId === g.id)
+    }))
     .sort((a, b) => b.total - a.total);
 }
 
@@ -101,6 +95,12 @@ export function filterUniverse(games, state) {
 
 export function countLiveBySport(games, sportId) {
   return games.filter((g) => (g.state === 'in' || g.state === 'pre') && (
+    sportId === 'all' ? true : sportId === 'my' ? g.isFavorite : g.sport === sportId
+  )).length;
+}
+
+export function countGamesBySport(games, sportId) {
+  return games.filter((g) => (
     sportId === 'all' ? true : sportId === 'my' ? g.isFavorite : g.sport === sportId
   )).length;
 }

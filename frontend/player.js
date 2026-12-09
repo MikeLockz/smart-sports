@@ -154,6 +154,7 @@ export function mountLivePlayer(mountEl) {
   let mpegtsPlayer = null;
   let channels = [];
   let sportsState = null;
+  let lastSwitchToken = null;
   let activeChannelId = SMART_SPORTS_CHANNEL_ID;
   let activeChannelName = 'Smart Sports';
   let switchTimer = null;
@@ -662,6 +663,7 @@ export function mountLivePlayer(mountEl) {
 
     if (stateRes.status === 'fulfilled' && stateRes.value) {
       sportsState = stateRes.value;
+      lastSwitchToken = sportsState.switchToken || null;
     }
     if (channelsRes.status === 'fulfilled' && Array.isArray(channelsRes.value?.payload)) {
       channels = channelsRes.value.payload;
@@ -678,12 +680,51 @@ export function mountLivePlayer(mountEl) {
     startStream(activeChannelId);
   }
 
+  function syncSportsState(nextState) {
+    if (!nextState || typeof nextState !== 'object') return;
+    const prevToken = lastSwitchToken;
+    const nextToken = nextState.switchToken || null;
+    sportsState = nextState;
+    lastSwitchToken = nextToken;
+    populateChannels();
+    activeChannelName = lookupChannelName(activeChannelId);
+
+    if (activeChannelId !== SMART_SPORTS_CHANNEL_ID || isStopped) return;
+
+    if (prevToken && nextToken && nextToken !== prevToken) {
+      if (nextState.status === 'off_air') {
+        destroyEngine();
+        setStatus('idle', 'Smart Sports Off-Air');
+        showOverlay(
+          'Smart Sports is Off-Air',
+          describeStreamError({ statusCode: 404, channelId: SMART_SPORTS_CHANNEL_ID, sportsState }),
+          { showRetry: false }
+        );
+      } else {
+        startStream(SMART_SPORTS_CHANNEL_ID, { delayMs: 1200 });
+      }
+      return;
+    }
+
+    if (diag.hasPlayed) {
+      setStatus('live', `LIVE · ${activeChannelName}`);
+    }
+  }
+
+  function ensureSmartSportsTuned({ delayMs = 250 } = {}) {
+    if (activeChannelId !== SMART_SPORTS_CHANNEL_ID || isStopped || !mpegtsPlayer) {
+      startStream(SMART_SPORTS_CHANNEL_ID, { delayMs });
+    }
+  }
+
   syncAudioUi();
   syncStopPlayUi();
   bootstrap();
 
   return {
     destroy: handlePageHide,
-    tune: (channelId) => startStream(channelId, { delayMs: 250 })
+    tune: (channelId, opts = { delayMs: 250 }) => startStream(channelId, opts),
+    syncSportsState,
+    ensureSmartSportsTuned
   };
 }

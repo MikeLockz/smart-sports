@@ -6,7 +6,7 @@ Deployed on Proxmox VM 110 (`lockdev-apps`, LAN `192.168.1.46`, Tailscale `100.9
 
 - **Canonical URL:** `https://sports.lockdev.com`
 - **Exposure:** `lan-and-tailnet` (`apps-lan-tailnet` IP allowlist: `192.168.1.0/24` and `100.64.0.0/10`, plus `apps-headers` security headers and Let's Encrypt DNS-01 TLS).
-- **Authentication:** `none` — explicit user exception granted **2026-12-08** for this mock-data sports UI (matching `iptvnator.lockdev.com`). Revisit shared Authelia/LLDAP auth if private state or control endpoints are wired in later.
+- **Authentication:** Protected by Pocket ID / Tinyauth OIDC (household + `external-media` guests via Media VPN).
 - **Container hardening:** Rootless Nginx (`UID 101:101`), digest-pinned `nginx:stable-alpine` base, read-only root filesystem, `cap_drop: [ALL]`, `no-new-privileges:true`, `/tmp` tmpfs only, no published host ports, joined solely to `lockdev-apps-ingress`.
 
 ## CI/CD Pattern (matches Boulder apps-host + automatic deploy on merge to main)

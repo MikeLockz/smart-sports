@@ -19,9 +19,8 @@
 
       <div class="toolbar-actions">
         <button id="btn-refresh-slate" type="button" class="btn btn-surface">↻ Refresh</button>
-        <button id="btn-sim-ht" type="button" class="btn btn-surface" hidden>Simulate Halftime</button>
         <button id="btn-theater-wide" type="button" class="btn btn-surface show-lg">Theater Wide</button>
-        <button id="btn-reset-auto" type="button" class="btn btn-surface">Back to Auto</button>
+        <button id="btn-reset-auto" type="button" class="btn btn-surface" hidden>Back to Auto</button>
         <button id="btn-theme" type="button" class="btn btn-surface" aria-label="Toggle light or dark theme">Light</button>
       </div>
     </div>
@@ -31,7 +30,7 @@
 
   <div id="toast" role="status" aria-live="polite" class="toast hidden"></div>
 
-  <dialog id="xray-dialog" class="xray-dialog">
+  <dialog id="xray-dialog" class="xray-dialog" closedby="any" aria-labelledby="xray-title">
     <div id="xray-content" class="xray-inner"></div>
   </dialog>
 
