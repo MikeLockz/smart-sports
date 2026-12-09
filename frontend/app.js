@@ -564,7 +564,6 @@ function renderBrainAndHistory(vm) {
 
 function renderSportsurgeList(vm, universe) {
   const active = vm.active;
-  const maxScore = Math.max(480, ...vm.games.map((g) => (typeof g.total === 'number' ? g.total : calcTotal(g))));
   const hasFiltered = vm.filteredGames.length > 0;
   if (!hasFiltered && state.showFiltered) {
     state.showFiltered = false;
@@ -616,7 +615,6 @@ function renderSportsurgeList(vm, universe) {
           <div>Rank</div>
           <div>Matchup &amp; Context</div>
           <div>Status / Progress</div>
-          <div>Priority Meter (Director)</div>
           <div>Best Feed</div>
           <div style="text-align:right">Action</div>
         </div>
@@ -628,14 +626,6 @@ function renderSportsurgeList(vm, universe) {
               const isOn = active && active.id === g.id;
               const stream = getActiveStream(g, state.selectedStreamByGame);
               const multiStream = g.streams.length > 1;
-              const priorityPct = Math.min(100, Math.max(6, Math.round((g.total / maxScore) * 100)));
-              const barColor = g.isFavorite
-                ? 'var(--warning)'
-                : g.breakdown.blowout < 0
-                  ? 'var(--muted)'
-                  : g.total >= 170
-                    ? 'var(--primary)'
-                    : 'var(--chart-2)';
 
               return `
                 <div class="match-row-wrap ${isOn ? 'is-on' : ''} ${g.isSkipped ? 'is-skipped' : ''}">
@@ -668,14 +658,6 @@ function renderSportsurgeList(vm, universe) {
                       ` : ''}
                     </div>
 
-                    <div style="display:flex;flex-direction:column;gap:4px">
-                      <div class="row-between" style="font-size:12px">
-                        <span class="mono fw-700" style="color:${barColor}">${g.total} pts</span>
-                        <span class="muted">${g.isFavorite ? 'My Team' : g.breakdown.crunch >= 25 ? 'Crunch' : g.breakdown.blowout < 0 ? 'Blowout' : esc(g.tier)}</span>
-                      </div>
-                      <div class="bar-track"><div class="bar-fill" style="width:${priorityPct}%;background:${barColor}"></div></div>
-                    </div>
-
                     <div style="display:flex;align-items:center;gap:6px;min-width:0;font-size:12px">
                       <span class="dot ${stream.tier === 'raw' ? 'dot-warning' : 'dot-success'}"></span>
                       <span class="truncate" title="${esc(stream.name)}">${esc(stream.name)}</span>
@@ -683,7 +665,7 @@ function renderSportsurgeList(vm, universe) {
                     </div>
 
                     <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
-                      <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary">X-Ray</button>
+                      <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary" title="Inspect Director score (${g.total} pts)">X-Ray</button>
                       ${isOn
                         ? '<span class="badge tint-success">On Air</span>'
                         : g.state === 'upcoming'

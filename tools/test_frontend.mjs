@@ -173,7 +173,7 @@ test('production frontend excludes test and placebo UI elements', () => {
   const css = fs.readFileSync(new URL('../frontend/styles.css', import.meta.url), 'utf8');
 
   assert.doesNotMatch(html, /btn-sim-ht|Simulate Halftime/i);
-  assert.doesNotMatch(appJs, /MOCK_MODE|mock-data\.js|simHalftimeOnTop|toggleSimHalftime/);
+  assert.doesNotMatch(appJs, /MOCK_MODE|mock-data\.js|simHalftimeOnTop|toggleSimHalftime|Priority Meter/);
   assert.match(css, /\[hidden\]/);
   assert.equal(fs.existsSync(new URL('../frontend/mock-data.js', import.meta.url)), false);
 });
