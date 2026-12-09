@@ -1,5 +1,10 @@
 name: Deploy Smart Sports apps host
 on:
+  workflow_run:
+    workflows: ["Publish approved Smart Sports release"]
+    types: [completed]
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       release:
@@ -19,7 +24,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
     environment: smart-sports-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -29,8 +37,8 @@ jobs:
     steps:
       - name: Validate bounded release descriptor
         env:
-          RELEASE: ${{ inputs.release }}
-          ACTION: ${{ inputs.action }}
+          RELEASE: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.release }}
+          ACTION: ${{ github.event_name == 'workflow_run' && 'deploy' || inputs.action }}
         run: |
           python3 - <<'PY'
           import os, re, json
