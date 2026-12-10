@@ -1,3 +1,11 @@
+import {
+  tracedFetch,
+  startSpan,
+  trackEvent,
+  logBrowserEvent,
+  flushTelemetry
+} from './telemetry.js';
+
 export const SMART_SPORTS_CHANNEL_ID = '990001';
 export const MAX_RECONNECT_ATTEMPTS = 24;
 
@@ -433,11 +441,33 @@ export function mountLivePlayer(mountEl) {
     );
   }
 
+  function getActiveMatchupMeta() {
+    if (activeChannelId === SMART_SPORTS_CHANNEL_ID && sportsState?.activeGame) {
+      return {
+        matchup: sportsState.activeGame.shortName || sportsState.activeGame.name || '',
+        sport: sportsState.activeGame.sport || ''
+      };
+    }
+    return { matchup: '', sport: '' };
+  }
+
+  let activeTuneSpan = null;
+  let periodicTicks = 0;
+
+  function endActiveTuneSpan(extraAttrs = {}, opts = {}) {
+    if (!activeTuneSpan) return;
+    const span = activeTuneSpan;
+    activeTuneSpan = null;
+    span.end(extraAttrs, opts);
+  }
+
   function sendTelemetry(event, extra = {}) {
     sampleVideoQuality();
     diag.lastEvent = event;
     const droppedDelta = Math.max(0, diag.droppedFrames - diag.lastReportedDropped);
     diag.lastReportedDropped = diag.droppedFrames;
+    const watchSec = diag.startedAt ? Math.round((Date.now() - diag.startedAt) / 100) / 10 : 0;
+    const meta = getActiveMatchupMeta();
     const payload = {
       event,
       client: 'smart-sports',
@@ -448,20 +478,112 @@ export function mountLivePlayer(mountEl) {
       droppedFramesDelta: droppedDelta,
       totalFrames: diag.totalFrames,
       stallCount: diag.stallCount,
-      uptimeSec: diag.startedAt ? Math.round((Date.now() - diag.startedAt) / 100) / 10 : 0,
+      uptimeSec: watchSec,
       videoCodec: diag.videoCodec || undefined,
       audioCodec: diag.audioCodec || undefined,
       resolution: diag.resolution || undefined,
       ...extra
     };
     try {
-      fetch('/api/playback/telemetry', {
+      tracedFetch('/api/playback/telemetry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         keepalive: true
-      }).catch(() => {});
+      }, { spanName: `playback.telemetry.${event}` }).catch(() => {});
     } catch (_) {}
+
+    const traceId = activeTuneSpan?.traceId || '';
+    if (event === 'playing') {
+      const ttfbMs = diag.startedAt ? Math.max(0, Date.now() - diag.startedAt) : 0;
+      const spanCtx = activeTuneSpan;
+      endActiveTuneSpan({
+        'smart_sports.ttfb_ms': ttfbMs,
+        'smart_sports.resolution': diag.resolution || '',
+        'smart_sports.video_codec': diag.videoCodec || '',
+        'smart_sports.audio_codec': diag.audioCodec || ''
+      });
+      logBrowserEvent('INFO', 'stream_playing', {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        ttfbMs,
+        resolution: diag.resolution || ''
+      }, spanCtx);
+      trackEvent('stream_playing', {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        ttfbMs
+      }, { traceId: spanCtx?.traceId || '' });
+    } else if (event === 'periodic') {
+      periodicTicks += 1;
+      if (periodicTicks % 2 === 0) {
+        trackEvent('stream_heartbeat', {
+          channelId: activeChannelId,
+          channel: activeChannelName,
+          ...meta,
+          watchSec: Math.round(watchSec),
+          speedKbps: payload.speedKbps,
+          droppedFrames: diag.droppedFrames
+        });
+      }
+    } else if (event === 'stall' || event === 'stall_reconnect') {
+      logBrowserEvent('WARN', `stream_${event}`, {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        stallMs: extra.stallMs || 0,
+        errorType: extra.errorType || '',
+        stallCount: diag.stallCount
+      });
+      trackEvent(event === 'stall_reconnect' ? 'stream_stall_reconnect' : 'stream_stall', {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        stallMs: extra.stallMs || 0,
+        errorType: extra.errorType || ''
+      }, { traceId });
+    } else if (event === 'error' || event === 'mse_unsupported') {
+      const spanCtx = activeTuneSpan;
+      const errMsg = extra.errorDetail || extra.errorType || event;
+      endActiveTuneSpan({ 'http.response.status_code': extra.statusCode || 0 }, { error: errMsg });
+      logBrowserEvent('ERROR', `stream_${event}`, {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        statusCode: extra.statusCode || 0,
+        errorType: extra.errorType || event,
+        errorDetail: extra.errorDetail || ''
+      }, spanCtx);
+      trackEvent(event === 'mse_unsupported' ? 'mse_unsupported' : 'stream_error', {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        statusCode: extra.statusCode || 0,
+        errorType: extra.errorType || event
+      }, { traceId: spanCtx?.traceId || '' });
+    } else if (event === 'stop') {
+      endActiveTuneSpan({ 'smart_sports.stopped_before_play': !diag.hasPlayed });
+      logBrowserEvent('INFO', 'stream_stop', {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        watchSec: Math.round(watchSec),
+        stallCount: diag.stallCount,
+        droppedFrames: diag.droppedFrames
+      });
+      trackEvent('stream_stop', {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        watchSec: Math.round(watchSec),
+        stallCount: diag.stallCount,
+        droppedFrames: diag.droppedFrames
+      });
+      flushTelemetry({ keepalive: true });
+    }
+
     renderStatsHud();
   }
 
@@ -653,7 +775,23 @@ export function mountLivePlayer(mountEl) {
     destroyEngine();
 
     const mpegts = globalThis.mpegts;
+    periodicTicks = 0;
+    endActiveTuneSpan({ 'smart_sports.superseded': true });
+    const meta = getActiveMatchupMeta();
+    activeTuneSpan = startSpan('browser.stream_tune', {
+      'smart_sports.channel_id': activeChannelId,
+      'smart_sports.channel_name': activeChannelName,
+      'smart_sports.matchup': meta.matchup,
+      'smart_sports.sport': meta.sport
+    });
+    trackEvent('stream_start', {
+      channelId: activeChannelId,
+      channel: activeChannelName,
+      ...meta
+    }, { traceId: activeTuneSpan.traceId });
+
     if (!mpegts || !mpegts.isSupported()) {
+      sendTelemetry('mse_unsupported', { errorType: 'MSEUnsupported' });
       setStatus('error', 'Browser MSE unsupported');
       showOverlay(
         'MPEG-TS playback not supported in this browser',
@@ -670,6 +808,10 @@ export function mountLivePlayer(mountEl) {
       if (seq !== loadSeq || isStopped) return;
       resetDiag();
       try {
+        const playerCfg = buildPlayerConfig();
+        if (activeTuneSpan?.traceparent) {
+          playerCfg.headers = { ...(playerCfg.headers || {}), traceparent: activeTuneSpan.traceparent };
+        }
         mpegtsPlayer = mpegts.createPlayer(
           {
             type: 'mpegts',
@@ -678,7 +820,7 @@ export function mountLivePlayer(mountEl) {
             withCredentials: true,
             url
           },
-          buildPlayerConfig()
+          playerCfg
         );
 
         mpegtsPlayer.on(mpegts.Events.MEDIA_INFO, (info) => {
@@ -932,7 +1074,15 @@ export function mountLivePlayer(mountEl) {
     }
   };
 
+  let pageHideHandled = false;
   const handlePageHide = () => {
+    if (pageHideHandled) return;
+    pageHideHandled = true;
+    if (diag.hasPlayed && !isStopped) {
+      sendTelemetry('stop');
+    } else {
+      flushTelemetry({ keepalive: true });
+    }
     isStopped = true;
     waitingForReconnect = false;
     loadSeq++;
@@ -948,8 +1098,9 @@ export function mountLivePlayer(mountEl) {
 
   async function bootstrap() {
     const [stateRes, channelsRes] = await Promise.allSettled([
-      fetch('/api/sports/state', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/xtream?targetId=lockdev-dispatcharr&action=get_live_streams', { cache: 'no-store' })
+      tracedFetch('/api/sports/state', { cache: 'no-store' }, { spanName: 'bootstrap.sports_state' })
+        .then((r) => (r.ok ? r.json() : null)),
+      tracedFetch('/api/xtream?targetId=lockdev-dispatcharr&action=get_live_streams', { cache: 'no-store' }, { spanName: 'bootstrap.xtream_channels' })
         .then((r) => (r.ok ? r.json() : null))
     ]);
 
