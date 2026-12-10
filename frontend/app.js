@@ -8,6 +8,13 @@ import {
   formatUpcomingStart
 } from './live-client.js';
 import { mountLivePlayer } from './player.js';
+import {
+  initTelemetry,
+  tracedFetch,
+  withSpan,
+  trackEvent,
+  logBrowserEvent
+} from './telemetry.js';
 
 const state = {
   transport: 'connecting',
@@ -87,11 +94,43 @@ async function runLiveControl(payload, successMsg) {
   if (!liveClient || state.controlBusy) return false;
   state.controlBusy = true;
   try {
-    await liveClient.sendControl(payload);
-    if (successMsg) showToast(successMsg);
-    return true;
-  } catch (err) {
-    showToast(err?.message || 'Director control failed');
+    return await withSpan(
+      `ui.director_control.${payload?.action || 'unknown'}`,
+      {
+        'smart_sports.action': payload?.action || '',
+        'smart_sports.game_id': payload?.gameId || '',
+        'smart_sports.channel_id': payload?.channelId || ''
+      },
+      async (span) => {
+        try {
+          await liveClient.sendControl(payload);
+          trackEvent('director_control', {
+            action: payload?.action || '',
+            gameId: payload?.gameId || '',
+            channelId: payload?.channelId || '',
+            ok: true
+          }, { traceId: span.traceId });
+          if (successMsg) showToast(successMsg);
+          return true;
+        } catch (err) {
+          const msg = err?.message || 'Director control failed';
+          logBrowserEvent('ERROR', 'director_control_failed', {
+            action: payload?.action || '',
+            gameId: payload?.gameId || '',
+            error: msg
+          }, span);
+          trackEvent('director_control', {
+            action: payload?.action || '',
+            gameId: payload?.gameId || '',
+            ok: false,
+            error: msg.slice(0, 80)
+          }, { traceId: span.traceId });
+          showToast(msg);
+          throw err;
+        }
+      }
+    );
+  } catch (_) {
     return false;
   } finally {
     state.controlBusy = false;
@@ -929,10 +968,12 @@ try {
   const saved = localStorage.getItem('smart-sports-theme');
   if (saved === 'light' || saved === 'dark') initialTheme = saved;
 } catch (_) {}
+initTelemetry();
 applyTheme(initialTheme);
 render();
 
 liveClient = createLiveSportsClient({
+  fetchImpl: tracedFetch,
   onState: (raw) => {
     state.rawLiveState = raw;
     state.liveModel = normalizeDirectorState(raw);

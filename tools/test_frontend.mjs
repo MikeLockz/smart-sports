@@ -23,6 +23,18 @@ import {
   formatCountdown,
   formatRelativeAgo
 } from '../frontend/live-client.js';
+import {
+  UMAMI_WEBSITE_ID,
+  SERVICE_NAME,
+  generateHexId,
+  formatTraceparent,
+  buildOtlpTracePayload,
+  buildOtlpLogPayload,
+  setUserContext,
+  getUserContext,
+  tracedFetch,
+  withSpan
+} from '../frontend/telemetry.js';
 
 const FIXTURE_GAMES = [
   {
@@ -536,4 +548,85 @@ test('Tier 2 sports metadata and normalizeDirectorState expose tier2Active and s
   assert.equal(vm.tier2Active, true);
   assert.equal(vm.active.sport, 'soccer');
   assert.equal(vm.active.sportTier, 'tier2');
+});
+
+test('telemetry helpers generate valid W3C traceparent and OTLP JSON spans/logs', () => {
+  const traceId = generateHexId(16);
+  const spanId = generateHexId(8);
+  assert.match(traceId, /^[0-9a-f]{32}$/);
+  assert.match(spanId, /^[0-9a-f]{16}$/);
+  assert.equal(formatTraceparent(traceId, spanId, true), `00-${traceId}-${spanId}-01`);
+
+  setUserContext({ user: 'michael', name: 'Michael', groups: 'admins,family', ingress: 'lan' });
+  assert.equal(getUserContext().user, 'michael');
+  assert.equal(getUserContext().ingress, 'lan');
+
+  const tracePayload = buildOtlpTracePayload([
+    {
+      traceId,
+      spanId,
+      name: 'browser.stream_tune',
+      kind: 1,
+      startMs: 1700000000000,
+      endMs: 1700000001250,
+      attributes: { 'smart_sports.channel_id': '990001', 'smart_sports.ttfb_ms': 1250 },
+      statusCode: 1
+    }
+  ]);
+  const rSpan = tracePayload.resourceSpans[0];
+  const rAttrs = Object.fromEntries(rSpan.resource.attributes.map((a) => [a.key, Object.values(a.value)[0]]));
+  assert.equal(rAttrs['service.name'], SERVICE_NAME);
+  assert.equal(rAttrs['enduser.id'], 'michael');
+  assert.equal(rAttrs['lockdev.ingress'], 'lan');
+  const s = rSpan.scopeSpans[0].spans[0];
+  assert.equal(s.traceId, traceId);
+  assert.equal(s.spanId, spanId);
+  assert.equal(s.name, 'browser.stream_tune');
+
+  const logPayload = buildOtlpLogPayload([
+    {
+      timeMs: 1700000001250,
+      severity: 'ERROR',
+      traceId,
+      spanId,
+      body: { event: 'stream_error', statusCode: 502 },
+      attributes: { 'event.name': 'stream_error' }
+    }
+  ]);
+  const rec = logPayload.resourceLogs[0].scopeLogs[0].logRecords[0];
+  assert.equal(rec.severityText, 'ERROR');
+  assert.equal(rec.severityNumber, 17);
+  assert.equal(rec.traceId, traceId);
+  assert.equal(rec.spanId, spanId);
+});
+
+test('tracedFetch injects W3C traceparent inheriting active parent span context', async () => {
+  let capturedTraceparent = '';
+  const fakeFetch = async (_url, init) => {
+    capturedTraceparent = init.headers.get('traceparent') || '';
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+
+  let parentTraceId = '';
+  await withSpan('ui.director_control.pin', { 'smart_sports.action': 'pin' }, async (span) => {
+    parentTraceId = span.traceId;
+    const res = await tracedFetch('/api/sports/control', { method: 'POST', body: '{}' }, { fetchImpl: fakeFetch });
+    assert.equal(res.status, 200);
+  });
+
+  assert.match(capturedTraceparent, new RegExp(`^00-${parentTraceId}-[0-9a-f]{16}-01$`));
+});
+
+test('index.html and nginx.conf wire same-origin Umami v3 tracker and /api/me safely', () => {
+  const html = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('src="/a/script.js"'));
+  assert.ok(html.includes(`data-website-id="${UMAMI_WEBSITE_ID}"`));
+  assert.ok(html.includes('data-host-url="/a"'));
+  assert.ok(html.includes('data-performance="true"'));
+
+  const nginx = fs.readFileSync(new URL('../deployment/nginx.conf', import.meta.url), 'utf8');
+  assert.ok(nginx.includes('location = /api/me'));
+  assert.ok(nginx.includes('$safe_remote_user'));
+  assert.ok(nginx.includes('$lockdev_ingress'));
+  assert.ok(nginx.includes('Cache-Control "no-store"'));
 });
