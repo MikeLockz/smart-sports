@@ -15,6 +15,11 @@ import {
   trackEvent,
   logBrowserEvent
 } from './telemetry.js';
+import {
+  STYLE_STORAGE_KEY,
+  resolveInitialStyle,
+  buildStyleUrl
+} from './style-variant.js';
 
 const state = {
   transport: 'connecting',
@@ -30,7 +35,8 @@ const state = {
   hasStreamOverride: false,
   expandedRowId: null,
   showFiltered: false,
-  theaterWide: false
+  theaterWide: false,
+  styleVariant: 'default'
 };
 
 let liveClient = null;
@@ -239,32 +245,48 @@ function historyTagClass(type) {
   return 'pill-muted';
 }
 
-function formatHeadlineMatchup(g) {
-  if (!g.home?.name) {
-    return esc(g.away?.name || g.name);
-  }
-  const mid = g.state === 'pre' || g.state === 'upcoming'
-    ? 'at'
-    : `${g.away.score} — ${g.home.score}`;
+function renderTeamSide(team, { showScore = false, statusClass = '' } = {}) {
+  const rank = team.rank ? `<span class="team-rank">#${team.rank}</span>` : '';
+  const score = showScore ? `<span class="team-score mono">${esc(team.score)}</span>` : '';
   return `
-    ${g.away.rank ? `#${g.away.rank} ` : ''}${esc(g.away.name)}
-    <span class="mono text-primary" style="margin-inline:5px">${mid}</span>
-    ${g.home.rank ? `#${g.home.rank} ` : ''}${esc(g.home.name)}
+    <span class="matchup-side ${statusClass}">
+      ${rank}<span class="team-name">${esc(team.name)}</span>${score}
+    </span>
   `;
 }
 
-function formatRowMatchup(g) {
+function formatMatchup(g, variant = 'row') {
   if (!g.home?.name) {
-    return `<span>${esc(g.away?.name || g.name)}</span>`;
+    return `<span class="matchup matchup-${variant}"><span class="matchup-side"><span class="team-name">${esc(g.away?.name || g.name)}</span></span></span>`;
   }
-  const mid = g.state === 'upcoming' || g.state === 'pre'
-    ? '@'
-    : `${g.away.score} - ${g.home.score}`;
+  const hasScore = g.state !== 'pre' && g.state !== 'upcoming';
+  if (!hasScore) {
+    return `
+      <span class="matchup matchup-${variant} is-scheduled">
+        ${renderTeamSide(g.away)}
+        <span class="matchup-at" aria-label="at">at</span>
+        ${renderTeamSide(g.home)}
+      </span>
+    `;
+  }
+  const awayScore = Number(g.away.score ?? 0);
+  const homeScore = Number(g.home.score ?? 0);
+  const awayState = awayScore > homeScore ? 'is-leading' : awayScore < homeScore ? 'is-trailing' : 'is-tied';
+  const homeState = homeScore > awayScore ? 'is-leading' : homeScore < awayScore ? 'is-trailing' : 'is-tied';
   return `
-    <span>${g.away.rank ? `#${g.away.rank} ` : ''}${esc(g.away.name)}</span>
-    <span class="mono text-primary">${mid}</span>
-    <span>${g.home.rank ? `#${g.home.rank} ` : ''}${esc(g.home.name)}</span>
+    <span class="matchup matchup-${variant}">
+      ${renderTeamSide(g.away, { showScore: true, statusClass: awayState })}
+      ${renderTeamSide(g.home, { showScore: true, statusClass: homeState })}
+    </span>
   `;
+}
+
+function formatHeadlineMatchup(g) {
+  return formatMatchup(g, 'headline');
+}
+
+function formatRowMatchup(g) {
+  return formatMatchup(g, 'row');
 }
 
 function openXray(gameId) {
@@ -368,9 +390,8 @@ function renderHeroHeader(vm) {
     return `
       <div class="hero-header">
         <div class="hero-meta">
-          <div class="muted fw-600" style="font-size:12px;text-transform:uppercase">Smart Sports Auto-Director</div>
-          <h1 class="hero-title">Connecting to Live Director…</h1>
-          <p class="hero-sub">Subscribing to real-time slate from sports-director</p>
+          <div class="muted fw-600" style="font-size:12px;text-transform:uppercase">Smart Sports</div>
+          <h1 class="hero-title">Connecting…</h1>
         </div>
       </div>
     `;
@@ -403,8 +424,8 @@ function renderHeroHeader(vm) {
           <h1 class="hero-title">${allSkipped ? 'Off-Air — All Live Games Skipped' : 'Off-Air — No Live Games Right Now'}</h1>
           <p class="hero-sub">
             ${nxt
-              ? `Next up: <strong style="color:var(--fg)">${esc(nxt.name || nxt.shortName)}</strong> · ${esc(formatUpcomingStart(nxt.startTime))} on <strong style="color:var(--fg)">${esc(nxt.channelName || 'TBD')}</strong>`
-              : 'Stream idle (0% VA-API CPU) · Monitoring Prime + Tier 2 sports automatically'}
+              ? `Next: <strong style="color:var(--fg)">${esc(nxt.name || nxt.shortName)}</strong> · ${esc(formatUpcomingStart(nxt.startTime))} · <strong style="color:var(--fg)">${esc(nxt.channelName || 'TBD')}</strong>`
+              : 'No live games'}
           </p>
         </div>
         ${allSkipped
@@ -423,16 +444,16 @@ function renderHeroHeader(vm) {
     <div class="hero-header">
       <div class="hero-meta">
         <div class="hero-badges">
-          <span class="pill ${isPregame ? 'pill-primary' : 'pill-error'}"><span class="dot ${isPregame ? 'dot-primary' : 'dot-error'} live-dot"></span>${isPregame ? 'PREGAME' : 'NOW PLAYING'}</span>
+          <span class="pill hero-pill-now ${isPregame ? 'pill-primary' : 'pill-error'}"><span class="dot ${isPregame ? 'dot-primary' : 'dot-error'} live-dot"></span>${isPregame ? 'PREGAME' : 'NOW PLAYING'}</span>
           ${sportBadge(g.sport)}
-          ${g.sportTier === 'tier2' ? '<span class="pill pill-primary">Tier 2</span>' : ''}
+          ${g.sportTier === 'tier2' ? '<span class="pill pill-primary hero-pill-tier2">Tier 2</span>' : ''}
           ${g.isFavorite ? favBadge(g.favLabel) : ''}
           ${isPinned
-            ? '<span class="pill pill-primary">Pinned Manually</span>'
+            ? '<span class="pill pill-primary hero-pill-state">Pinned Manually</span>'
             : isJump
-              ? '<span class="pill pill-warning">Halftime Jump</span>'
-              : `<span class="pill pill-muted">Auto-Director #1 · ${g.total} pts</span>`}
-          ${vm.hysteresisHeld ? '<span class="pill pill-muted">Hysteresis Hold</span>' : ''}
+              ? '<span class="pill pill-warning hero-pill-state">Halftime Jump</span>'
+              : `<span class="pill pill-muted hero-pill-director">Auto-Director #1 · ${g.total} pts</span>`}
+          ${vm.hysteresisHeld ? '<span class="pill pill-muted hero-pill-director">Hysteresis Hold</span>' : ''}
         </div>
 
         <div class="hero-headline-row">
@@ -440,7 +461,7 @@ function renderHeroHeader(vm) {
           <span>${statusChip(g)}</span>
         </div>
 
-        <p class="hero-sub truncate">
+        <p class="hero-sub hero-sub-live truncate">
           ${esc(g.note)} · <strong style="color:var(--fg)">${esc(stream.name)}</strong> (${esc(stream.quality)}) · <span class="text-success">1/1 IPTV Slot Shared (Apple TV + Web)</span>
         </p>
       </div>
@@ -448,8 +469,8 @@ function renderHeroHeader(vm) {
       <div class="hero-actions">
         <button data-xray="${esc(g.id)}" type="button" class="btn btn-content">Score X-Ray</button>
         ${isPinned
-          ? '<button data-action="unpin" type="button" class="btn btn-primary">Resume Auto</button>'
-          : `<button data-pin="${esc(g.id)}" type="button" class="btn btn-content">Lock / Pin</button>`}
+          ? `<button data-action="unpin" type="button" class="btn btn-primary">${state.styleVariant === 'minimal' ? 'Auto' : 'Resume Auto'}</button>`
+          : `<button data-pin="${esc(g.id)}" type="button" class="btn btn-content">${state.styleVariant === 'minimal' ? 'Pin' : 'Lock / Pin'}</button>`}
         <button data-skip="${esc(g.id)}" type="button" class="btn btn-danger-ghost">Skip</button>
       </div>
     </div>
@@ -475,9 +496,9 @@ function renderSourceBar(vm) {
   const stream = getActiveStream(g, state.selectedStreamByGame);
   const multiStream = g.streams.length > 1;
   return `
-    <div class="source-bar">
+    <div class="source-bar ${multiStream ? 'source-bar-multi' : 'source-bar-single'}">
       <div class="source-chips">
-        <span class="muted fw-600">${multiStream ? `Stream Sources (${g.streams.length}):` : 'Stream Source:'}</span>
+        <span class="muted fw-600 source-bar-label">${multiStream ? `Stream Sources (${g.streams.length}):` : 'Stream Source:'}</span>
         ${multiStream
           ? g.streams.map((s) => {
               const isSel = s.id === stream.id;
@@ -485,13 +506,13 @@ function renderSourceBar(vm) {
                 <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
                   <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
                   <span>${esc(s.name)}</span>
-                  <span style="opacity:0.78">${s.tier === 'raw' ? 'Raw PPV' : esc(s.quality)}</span>
+                  <span class="source-quality" style="opacity:0.78">${s.tier === 'raw' ? 'Raw PPV' : esc(s.quality)}</span>
                 </button>
               `;
             }).join('')
           : `<span class="badge tint-primary"><span class="dot dot-primary"></span>${esc(stream.name)} · ${stream.tier === 'raw' ? 'Raw PPV' : esc(stream.quality)}</span>`}
       </div>
-      <span class="muted">${esc(stream.note)}</span>
+      <span class="muted source-bar-note">${esc(stream.note)}</span>
     </div>
   `;
 }
@@ -519,7 +540,7 @@ function renderBrainAndHistory(vm) {
         <div class="section-head">
           <div>
             <h2 class="section-title">Auto-Director Brain</h2>
-            <p class="section-sub">Why this game won · Hysteresis +12 pts</p>
+            <p class="section-sub">Hysteresis +12 pts</p>
           </div>
           ${active ? `<span class="mono fw-700 text-primary" style="font-size:16px">${active.total} pts</span>` : ''}
         </div>
@@ -559,7 +580,6 @@ function renderBrainAndHistory(vm) {
         <div class="section-head">
           <div>
             <h2 class="section-title">Previously on the Feed</h2>
-            <p class="section-sub">Recent Smart Sports switches</p>
           </div>
           <span class="pill pill-muted">${vm.feedHistory.length}</span>
         </div>
@@ -609,26 +629,26 @@ function renderSportsurgeList(vm, universe) {
   }
 
   return `
-    <section style="display:flex;flex-direction:column;gap:12px">
+    <section class="matchboard-section">
       <div class="matchboard-controls">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <h2 class="section-title" style="font-size:15px">Live Universe Matchboard</h2>
-          ${vm.tier2Active ? '<span class="badge tint-primary">Tier 2 Active</span>' : ''}
-          <span class="muted" style="font-size:12px">${universe.length} games · Click any row for streams &amp; controls</span>
+        <div class="matchboard-heading">
+          <h2 class="section-title matchboard-title">${state.styleVariant === 'minimal' ? 'Games' : 'Live Universe Matchboard'}</h2>
+          ${vm.tier2Active ? '<span class="badge tint-primary matchboard-tier2-badge">Tier 2 Active</span>' : ''}
+          <span class="muted matchboard-hint" style="font-size:12px">${universe.length} games</span>
         </div>
 
         <div class="filter-inputs">
-          <select id="sort-select" aria-label="Sort matchups" class="input">
+          <select id="sort-select" aria-label="Sort matchups" class="input filter-select-advanced">
             <option value="priority" ${state.sortBy === 'priority' ? 'selected' : ''}>Sort: Director Priority</option>
             <option value="my" ${state.sortBy === 'my' ? 'selected' : ''}>Sort: My Teams First</option>
             <option value="progress" ${state.sortBy === 'progress' ? 'selected' : ''}>Sort: Furthest Along</option>
           </select>
-          <select id="stream-filter-select" aria-label="Filter stream tier" class="input">
+          <select id="stream-filter-select" aria-label="Filter stream tier" class="input filter-select-advanced">
             <option value="all" ${state.streamFilter === 'all' ? 'selected' : ''}>Sources: Curated + Raw PPV</option>
             <option value="curated" ${state.streamFilter === 'curated' ? 'selected' : ''}>Sources: Curated Only</option>
             <option value="raw" ${state.streamFilter === 'raw' ? 'selected' : ''}>Sources: Has Raw PPV</option>
           </select>
-          <input id="universe-search" type="search" aria-label="Search matchups" value="${esc(state.search)}" placeholder="Search team, sport, channel…" class="input input-search" />
+          <input id="universe-search" type="search" aria-label="Search matchups" value="${esc(state.search)}" placeholder="${state.styleVariant === 'minimal' ? 'Filter…' : 'Search team, sport, channel…'}" class="input input-search" />
         </div>
       </div>
 
@@ -640,9 +660,10 @@ function renderSportsurgeList(vm, universe) {
         }).map((s) => {
           const count = countGamesBySport(vm.games, s.id);
           const selected = state.sportFilter === s.id;
+          const label = state.styleVariant === 'minimal' && s.id === 'all' ? 'All' : s.name;
           return `
-            <button data-sport="${esc(s.id)}" type="button" role="tab" aria-selected="${selected}" class="sport-tab ${selected ? 'active' : ''}">
-              <span>${esc(s.name)}</span>
+            <button data-sport="${esc(s.id)}" data-count="${count}" type="button" role="tab" aria-selected="${selected}" class="sport-tab ${selected ? 'active' : ''}">
+              <span>${esc(label)}</span>
               <span class="sport-count">${count}</span>
             </button>
           `;
@@ -659,7 +680,7 @@ function renderSportsurgeList(vm, universe) {
         </div>
 
         ${universe.length === 0
-          ? `<div style="padding:32px;text-align:center;font-size:12px" class="muted">${vm.games.length === 0 ? 'No live or upcoming games currently on the slate.' : 'No games match the current sport or search filter.'}</div>`
+          ? `<div style="padding:32px;text-align:center;font-size:12px" class="muted">${vm.games.length === 0 ? 'No games' : 'No matching games'}</div>`
           : universe.map((g, idx) => {
               const isExpanded = state.expandedRowId === g.id;
               const isOn = active && active.id === g.id;
@@ -667,48 +688,48 @@ function renderSportsurgeList(vm, universe) {
               const multiStream = g.streams.length > 1;
 
               return `
-                <div class="match-row-wrap ${isOn ? 'is-on' : ''} ${g.isSkipped ? 'is-skipped' : ''}">
+                <div class="match-row-wrap ${isOn ? 'is-on' : ''} ${g.isSkipped ? 'is-skipped' : ''} ${g.state === 'upcoming' ? 'is-upcoming' : ''}">
                   <div data-expand="${esc(g.id)}" class="match-row">
-                    <div class="row-between">
+                    <div class="row-between match-col-rank">
                       <div style="display:flex;align-items:center;gap:6px">
-                        <span class="mono muted" style="font-size:12px;width:22px">#${idx + 1}</span>
+                        <span class="mono muted match-rank-num" style="font-size:12px;width:22px">#${idx + 1}</span>
                         ${sportBadge(g.sport)}
                       </div>
                       <span class="hide-lg">${statusChip(g)}</span>
                     </div>
 
-                    <div class="min-w-0">
-                      <div class="fw-600" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <div class="min-w-0 match-col-matchup">
+                      <div class="fw-600 match-teams" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                         ${formatRowMatchup(g)}
-                        ${g.isFavorite ? `<span class="text-warning" title="${esc(g.favLabel)}">★</span>` : ''}
+                        ${g.isFavorite ? `<span class="text-warning match-fav-star" title="${esc(g.favLabel)}">★</span>` : ''}
                       </div>
-                      <div class="muted truncate" style="font-size:12px;margin-top:2px">
+                      <div class="muted truncate match-note" style="font-size:12px;margin-top:2px">
                         ${esc(g.note)}${g.redditComments >= 1500 ? ` · 🔥 ${(g.redditComments / 1000).toFixed(1)}k Reddit` : ''}
                       </div>
                     </div>
 
-                    <div class="show-lg" style="flex-direction:column;gap:5px">
+                    <div class="show-lg match-col-status" style="flex-direction:column;gap:5px">
                       <div>${statusChip(g)}</div>
                       ${g.state === 'in' ? `
-                        <div style="display:flex;align-items:center;gap:6px">
+                        <div class="match-progress">
                           <div class="bar-track thin" style="flex:1"><div class="bar-fill" style="width:${g.gameProgress}%;background:var(--muted);opacity:0.65"></div></div>
                           <span class="mono muted" style="font-size:12px">${g.gameProgress}%</span>
                         </div>
                       ` : ''}
                     </div>
 
-                    <div style="display:flex;align-items:center;gap:6px;min-width:0;font-size:12px">
+                    <div class="match-col-feed">
                       <span class="dot ${stream.tier === 'raw' ? 'dot-warning' : 'dot-success'}"></span>
                       <span class="truncate" title="${esc(stream.name)}">${esc(stream.name)}</span>
                       ${g.streams.length > 1 ? `<span class="muted shrink-0">+${g.streams.length - 1}</span>` : ''}
                     </div>
 
-                    <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
+                    <div class="match-col-action" style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
                       <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary" title="Inspect Director score (${g.total} pts)">X-Ray</button>
                       ${isOn
-                        ? '<span class="badge tint-success">On Air</span>'
+                        ? `<span class="badge tint-success">${state.styleVariant === 'minimal' ? 'Playing' : 'On Air'}</span>`
                         : g.state === 'upcoming'
-                          ? '<span class="badge pill-muted">Scheduled</span>'
+                          ? '<span class="badge pill-muted match-scheduled-badge">Scheduled</span>'
                           : `<button data-pin="${esc(g.id)}" type="button" class="btn btn-sm btn-primary">Watch</button>`}
                     </div>
                   </div>
@@ -716,7 +737,7 @@ function renderSportsurgeList(vm, universe) {
                   ${isExpanded ? `
                     <div class="match-expand">
                       <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
-                        <div class="muted fw-600">${multiStream ? `Available Streams (${g.streams.length}) — click to pick source:` : 'Stream Source:'}</div>
+                        <div class="muted fw-600">${multiStream ? `Streams (${g.streams.length})` : 'Stream'}</div>
                         <div class="source-chips">
                           ${multiStream
                             ? g.streams.map((s) => {
@@ -747,13 +768,13 @@ function renderSportsurgeList(vm, universe) {
 
       <div class="filtered-footer">
         ${hasFiltered
-          ? `<button id="toggle-filtered" type="button" class="link-btn">${state.showFiltered ? 'Hide' : 'Show'} ${vm.filteredGames.length} filtered-out games with exact skip reasons</button>`
-          : '<span>0 filtered-out games</span>'}
+          ? `<button id="toggle-filtered" type="button" class="link-btn">${state.showFiltered ? 'Hide' : 'Show'} ${vm.filteredGames.length} filtered</button>`
+          : '<span>0 filtered</span>'}
         <span>sports-director live · ${vm.channelsKnown.toLocaleString()} curated channels + ${vm.rawStreamsKnown.toLocaleString()} raw PPV streams indexed</span>
       </div>
 
       ${hasFiltered && state.showFiltered ? `
-        <div class="card card-pad" style="display:flex;flex-direction:column;gap:8px;font-size:12px">
+        <div class="card card-pad filtered-list-card">
           ${vm.filteredGames.map((f) => `
             <div class="row-between" style="flex-wrap:wrap">
               <span>${sportBadge(f.sport)} <strong style="margin-left:6px">${esc(f.matchup)}</strong></span>
@@ -789,6 +810,37 @@ function applyTheme(theme) {
   const btn = document.getElementById('btn-theme');
   if (btn) btn.textContent = theme === 'dark' ? 'Light' : 'Dark';
   try { localStorage.setItem('smart-sports-theme', theme); } catch (_) {}
+}
+
+function applyStyle(style, { persist = true, syncUrl = false, track = false } = {}) {
+  const next = style === 'minimal' ? 'minimal' : 'default';
+  state.styleVariant = next;
+  if (next === 'minimal') {
+    state.streamFilter = 'all';
+    state.sortBy = 'priority';
+    state.expandedRowId = null;
+  }
+  document.documentElement.setAttribute('data-style', next);
+  const btn = document.getElementById('btn-style');
+  if (btn) {
+    btn.textContent = next === 'minimal' ? 'Full' : 'Minimal';
+    btn.setAttribute('aria-pressed', String(next === 'minimal'));
+    btn.title = next === 'minimal'
+      ? 'Switch back to full director dashboard'
+      : 'Switch to minimalist essentials-only view';
+  }
+  if (persist) {
+    try { localStorage.setItem(STYLE_STORAGE_KEY, next); } catch (_) {}
+  }
+  if (syncUrl && typeof window !== 'undefined' && window.history?.replaceState) {
+    const nextUrl = buildStyleUrl(window.location.href, next);
+    if (nextUrl) {
+      try { window.history.replaceState(null, '', nextUrl); } catch (_) {}
+    }
+  }
+  if (track) {
+    trackEvent('style_variant_change', { style: next });
+  }
 }
 
 let layoutReady = false;
@@ -858,6 +910,9 @@ function render() {
   const wideBtn = document.getElementById('btn-theater-wide');
   if (wideBtn) wideBtn.textContent = state.theaterWide ? 'Split Rail View' : 'Theater Wide';
 
+  const appRoot = document.getElementById('app-root');
+  if (appRoot) appRoot.dataset.status = vm.status || 'loading';
+
   const grid = document.getElementById('theater-grid');
   if (grid) grid.className = `theater-grid ${state.theaterWide ? 'wide' : ''}`;
   document.getElementById('hero-header-slot').innerHTML = renderHeroHeader(vm);
@@ -878,6 +933,12 @@ document.addEventListener('click', (e) => {
   if (target.id === 'btn-theater-wide') { state.theaterWide = !state.theaterWide; render(); return; }
   if (target.id === 'toggle-filtered') { state.showFiltered = !state.showFiltered; render(); return; }
   if (target.id === 'close-xray') { openXrayGameId = null; document.getElementById('xray-dialog').close(); return; }
+  if (target.id === 'btn-style') {
+    const next = state.styleVariant === 'minimal' ? 'default' : 'minimal';
+    applyStyle(next, { persist: true, syncUrl: true, track: true });
+    render();
+    return;
+  }
   if (target.id === 'btn-theme') {
     const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     applyTheme(next);
@@ -932,6 +993,14 @@ document.addEventListener('click', (e) => {
   const expandRow = target.closest('[data-expand]');
   if (expandRow) {
     const id = expandRow.dataset.expand;
+    if (state.styleVariant === 'minimal') {
+      const vm = getViewModel();
+      const g = vm.games.find((x) => x.id === id);
+      if (g && g.state !== 'upcoming' && vm.active?.id !== id) {
+        pinGame(id);
+      }
+      return;
+    }
     state.expandedRowId = state.expandedRowId === id ? null : id;
     render();
   }
@@ -964,12 +1033,19 @@ xrayDialog.addEventListener('close', () => {
 });
 
 let initialTheme = 'dark';
+let savedStyle = '';
 try {
   const saved = localStorage.getItem('smart-sports-theme');
   if (saved === 'light' || saved === 'dark') initialTheme = saved;
+  savedStyle = localStorage.getItem(STYLE_STORAGE_KEY) || '';
 } catch (_) {}
+const initialStyle = resolveInitialStyle({
+  search: typeof window !== 'undefined' ? window.location.search : '',
+  saved: savedStyle
+});
 initTelemetry();
 applyTheme(initialTheme);
+applyStyle(initialStyle, { persist: false, syncUrl: false, track: false });
 render();
 
 liveClient = createLiveSportsClient({

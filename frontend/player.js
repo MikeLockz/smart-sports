@@ -89,20 +89,18 @@ export function describeStreamError({ statusCode, channelId, sportsState } = {})
   const code = Number(statusCode || 0);
   if (code === 404 && String(channelId) === SMART_SPORTS_CHANNEL_ID) {
     const next = sportsState?.nextUpcoming?.shortName;
-    return next
-      ? `Smart Sports is off-air (next: ${next}). Pick a live channel below.`
-      : 'Smart Sports is off-air (no live games). Pick a live channel below.';
+    return next ? `Off-air · Next: ${next}` : 'Off-air';
   }
   if (code === 401 || code === 403) {
-    return 'Session expired. Refresh the page to sign back in.';
+    return 'Session expired';
   }
   if (code === 409) {
-    return 'Stream slot is in use by another player. Click Retry once free.';
+    return 'Stream slot in use';
   }
   if (code === 502 || code === 503 || code === 504) {
-    return 'Live TV upstream is temporarily unavailable. Click Retry.';
+    return 'Upstream unavailable';
   }
-  return 'Live stream interrupted. Click Retry or switch channels.';
+  return 'Stream interrupted';
 }
 
 export function classifyReconnect({
@@ -349,27 +347,31 @@ export function mountLivePlayer(mountEl) {
   const statusText = createEl('span', { text: 'Connecting to live TV…' });
   const statusChip = createEl('div', { className: 'live-status-chip', role: 'status', 'aria-live': 'polite' }, statusDot, statusText);
 
-  const unmuteBtn = createEl('button', {
-    type: 'button',
-    className: 'btn btn-sm btn-primary',
-    text: '🔇 Unmute'
-  });
+  const unmuteBtn = createEl(
+    'button',
+    {
+      type: 'button',
+      className: 'btn btn-sm btn-primary live-unmute-btn'
+    },
+    createEl('span', { className: 'btn-icon', 'aria-hidden': 'true', text: '🔇' }),
+    ' Unmute'
+  );
 
   const stopPlayBtn = createEl('button', {
     type: 'button',
-    className: 'btn btn-sm',
+    className: 'btn btn-sm live-stop-btn',
     text: '■ Stop'
   });
 
   const retryBtn = createEl('button', {
     type: 'button',
-    className: 'btn btn-sm',
+    className: 'btn btn-sm live-retry-btn',
     text: '↻ Reconnect'
   });
 
   const statsBtn = createEl('button', {
     type: 'button',
-    className: 'btn btn-sm',
+    className: 'btn btn-sm live-stats-btn',
     'aria-pressed': 'false',
     text: 'Stats'
   });
@@ -384,12 +386,12 @@ export function mountLivePlayer(mountEl) {
     className: 'input live-channel-select'
   }, createEl('option', { value: SMART_SPORTS_CHANNEL_ID, text: 'Smart Sports (Auto · CH 990001)' }));
 
-  const overlayTitle = createEl('div', { className: 'live-overlay-title', text: 'Connecting to live stream…' });
-  const overlaySub = createEl('div', { className: 'live-overlay-sub', text: 'Checking Smart Sports & live channels' });
+  const overlayTitle = createEl('div', { className: 'live-overlay-title', text: 'Connecting…' });
+  const overlaySub = createEl('div', { className: 'live-overlay-sub', text: '' });
   const overlayBtn = createEl('button', {
     type: 'button',
     className: 'btn btn-primary',
-    text: 'Retry Stream'
+    text: 'Retry'
   });
   overlayBtn.hidden = true;
 
@@ -408,14 +410,25 @@ export function mountLivePlayer(mountEl) {
   const controlBar = createEl(
     'div',
     { className: 'live-control-bar' },
-    createEl('div', { className: 'live-control-group' }, statusChip, channelLabel, channelSelect),
-    createEl('div', { className: 'live-control-group' }, unmuteBtn, stopPlayBtn, retryBtn, statsBtn)
+    createEl('div', { className: 'live-control-group live-control-status' }, statusChip, channelLabel, channelSelect),
+    createEl('div', { className: 'live-control-group live-control-playback' }, unmuteBtn, stopPlayBtn, retryBtn, statsBtn)
   );
 
-  const wrapper = createEl('div', { className: 'live-player-shell' }, stage, controlBar);
+  const wrapper = createEl(
+    'div',
+    {
+      className: 'live-player-shell',
+      'data-player-state': 'loading',
+      'data-player-channel': 'smart_sports',
+      'data-muted': 'true'
+    },
+    stage,
+    controlBar
+  );
   mountEl.replaceChildren(wrapper);
 
   function setStatus(kind, label) {
+    wrapper.dataset.playerState = kind;
     statusDot.className = `dot ${kind === 'live' ? 'dot-success live-dot' : kind === 'error' ? 'dot-error' : kind === 'idle' ? 'dot-primary' : 'dot-warning'}`;
     statusText.textContent = label;
   }
@@ -432,12 +445,20 @@ export function mountLivePlayer(mountEl) {
   }
 
   function syncAudioUi() {
-    if (video.muted || video.volume === 0) {
-      unmuteBtn.textContent = '🔇 Unmute';
-      unmuteBtn.className = 'btn btn-sm btn-primary';
+    const isMuted = Boolean(video.muted || video.volume === 0);
+    wrapper.dataset.muted = String(isMuted);
+    if (isMuted) {
+      unmuteBtn.replaceChildren(
+        createEl('span', { className: 'btn-icon', 'aria-hidden': 'true', text: '🔇' }),
+        ' Unmute'
+      );
+      unmuteBtn.className = 'btn btn-sm btn-primary live-unmute-btn';
     } else {
-      unmuteBtn.textContent = '🔊 Mute';
-      unmuteBtn.className = 'btn btn-sm';
+      unmuteBtn.replaceChildren(
+        createEl('span', { className: 'btn-icon', 'aria-hidden': 'true', text: '🔊' }),
+        ' Mute'
+      );
+      unmuteBtn.className = 'btn btn-sm live-unmute-btn';
     }
   }
 
@@ -722,7 +743,7 @@ export function mountLivePlayer(mountEl) {
       setStatus('loading', 'Offline · waiting for network…');
       showOverlay(
         `${activeChannelName} paused`,
-        'Network offline — will automatically reconnect when back online.',
+        'Network offline',
         { showRetry: true }
       );
       return;
@@ -751,7 +772,7 @@ export function mountLivePlayer(mountEl) {
     setStatus('loading', `Reconnecting ${activeChannelName}… (${reconnectAttempts})`);
     showOverlay(
       `Reconnecting ${activeChannelName}…`,
-      `Stream interrupted — retrying automatically in ${secs}s (attempt ${reconnectAttempts}).`,
+      `Retrying in ${secs}s`,
       { showRetry: true }
     );
 
@@ -819,6 +840,7 @@ export function mountLivePlayer(mountEl) {
     lastTotalFrames = -1;
     activeChannelId = String(channelId);
     activeChannelName = lookupChannelName(activeChannelId);
+    wrapper.dataset.playerChannel = activeChannelId === SMART_SPORTS_CHANNEL_ID ? 'smart_sports' : 'fallback';
     if (channelSelect.querySelector(`option[value="${activeChannelId}"]`)) {
       channelSelect.value = activeChannelId;
     }
@@ -984,7 +1006,7 @@ export function mountLivePlayer(mountEl) {
             video.play().catch(() => {
               if (seq !== loadSeq || isStopped) return;
               autoplayBlocked = true;
-              showOverlay(`Ready: ${activeChannelName}`, 'Click Retry Stream or press Play to start.', { showRetry: true });
+              showOverlay(activeChannelName, '', { showRetry: true });
             });
           });
         }
@@ -1088,7 +1110,7 @@ export function mountLivePlayer(mountEl) {
       clearReconnectTimers();
       destroyEngine();
       setStatus('idle', 'Stopped (slot released)');
-      showOverlay('Live stream stopped', 'IPTV slot released. Click Watch Live to resume.', { showRetry: false });
+      showOverlay('Stream stopped', '', { showRetry: false });
       syncStopPlayUi();
     }
   });

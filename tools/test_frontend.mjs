@@ -39,6 +39,12 @@ import {
   tracedFetch,
   withSpan
 } from '../frontend/telemetry.js';
+import {
+  STYLE_STORAGE_KEY,
+  normalizeStyleVariant,
+  resolveInitialStyle,
+  buildStyleUrl
+} from '../frontend/style-variant.js';
 
 const FIXTURE_GAMES = [
   {
@@ -724,4 +730,62 @@ test('identifyCurrentUser identifies viewer before firing initial Umami pageview
     if (prevWindow === undefined) delete globalThis.window;
     else globalThis.window = prevWindow;
   }
+});
+
+test('minimal style variant resolves query params, saved preference, and clean toggle URLs', () => {
+  assert.equal(STYLE_STORAGE_KEY, 'smart-sports-style');
+  assert.equal(normalizeStyleVariant('minimal'), 'minimal');
+  assert.equal(normalizeStyleVariant('ESSENTIALS'), 'minimal');
+  assert.equal(normalizeStyleVariant('full'), 'default');
+  assert.equal(normalizeStyleVariant('classic'), 'default');
+  assert.equal(normalizeStyleVariant('unknown'), null);
+
+  assert.equal(resolveInitialStyle({ search: '', saved: '' }), 'default');
+  assert.equal(resolveInitialStyle({ search: '', saved: 'minimal' }), 'minimal');
+  assert.equal(resolveInitialStyle({ search: '?style=minimal', saved: 'default' }), 'minimal');
+  assert.equal(resolveInitialStyle({ search: '?view=minimal', saved: '' }), 'minimal');
+  assert.equal(resolveInitialStyle({ search: '?minimal=1', saved: '' }), 'minimal');
+  assert.equal(resolveInitialStyle({ search: '?style=full', saved: 'minimal' }), 'default');
+
+  assert.equal(
+    buildStyleUrl('https://sports.lockdev.com/?foo=1#top', 'minimal'),
+    '/?foo=1&style=minimal#top'
+  );
+  assert.equal(
+    buildStyleUrl('https://sports.lockdev.com/?style=minimal&view=minimal&minimal=1', 'default'),
+    '/'
+  );
+  assert.equal(
+    buildStyleUrl('https://sports.lockdev.com/?foo=1&style=minimal', 'default'),
+    '/?foo=1'
+  );
+});
+
+test('minimal style variant wires toggle button, monochrome tokens, and hides non-essential dashboard panels', () => {
+  const html = fs.readFileSync(new URL('../frontend/index.html', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../frontend/styles.css', import.meta.url), 'utf8');
+  const appJs = fs.readFileSync(new URL('../frontend/app.js', import.meta.url), 'utf8');
+
+  assert.match(html, /data-style="default"/);
+  assert.match(html, /id="btn-style"/);
+  assert.match(appJs, /applyStyle\(/);
+  assert.match(appJs, /btn-style/);
+
+  assert.match(css, /:root\[data-style="minimal"\]\[data-theme="dark"\]/);
+  assert.match(css, /:root\[data-style="minimal"\]\[data-theme="light"\]/);
+  assert.match(css, /#rail-slot/);
+  assert.match(css, /\.hero-badges/);
+  assert.match(css, /\.hero-actions/);
+  assert.match(css, /\.source-bar/);
+  assert.match(css, /\.filter-select-advanced/);
+  assert.match(css, /\.sport-tab\[data-count="0"\]/);
+  assert.match(css, /\.sport-count/);
+  assert.match(css, /\.live-stop-btn/);
+  assert.match(css, /\.live-retry-btn/);
+  assert.match(css, /\.live-stats-btn/);
+  assert.match(css, /\.match-col-feed/);
+  assert.match(css, /\.match-expand/);
+  assert.match(css, /\.filtered-footer/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /forced-colors:\s*active/);
 });
