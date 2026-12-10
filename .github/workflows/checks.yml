@@ -24,6 +24,7 @@ jobs:
           node --check frontend/sports-meta.js
           node --check frontend/director.js
           node --check frontend/live-client.js
+          node --check frontend/style-variant.js
           node --check frontend/player.js
           node --check frontend/app.js
           node --test tools/test_frontend.mjs

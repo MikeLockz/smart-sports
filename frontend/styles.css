@@ -305,6 +305,96 @@ button, input, select {
 .hero-sub { margin: 0; font-size: 12px; color: var(--muted); }
 .hero-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
 
+/* Matchup Typographic Hierarchy (separator-free scores, lighter ranks, leading/trailing shading) */
+.matchup {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 18px;
+  row-gap: 3px;
+}
+
+.matchup-headline {
+  column-gap: 24px;
+}
+
+.matchup.is-scheduled {
+  column-gap: 7px;
+}
+
+.matchup-side {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.matchup-headline .matchup-side {
+  gap: 9px;
+}
+
+.team-rank {
+  font-size: 0.78em;
+  font-weight: 400;
+  color: var(--muted);
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+  margin-inline-end: -2px;
+}
+
+.team-name {
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.team-score {
+  font-weight: 700;
+  color: var(--primary);
+  font-size: 1.04em;
+  letter-spacing: -0.01em;
+}
+
+.matchup-side.is-leading .team-name {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.matchup-side.is-leading .team-score {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.matchup-side.is-trailing .team-name {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.matchup-side.is-trailing .team-score {
+  color: var(--muted);
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.matchup-side.is-trailing .team-rank {
+  opacity: 0.55;
+}
+
+.matchup-side.is-tied .team-name {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.matchup-side.is-tied .team-score {
+  color: var(--fg);
+  font-weight: 650;
+}
+
+.matchup-at {
+  font-size: 0.84em;
+  font-weight: 400;
+  color: var(--muted);
+  opacity: 0.62;
+}
+
 .halftime-ribbon {
   padding: 8px 16px;
   border-bottom: 1px solid var(--card-border);
@@ -547,6 +637,44 @@ button, input, select {
 }
 
 /* Matchboard */
+.matchboard-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.matchboard-title {
+  font-size: 15px;
+}
+
+.matchboard-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.match-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.match-col-feed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.filtered-list-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
 .matchboard-controls {
   display: flex;
   flex-wrap: wrap;
@@ -749,4 +877,713 @@ button, input, select {
 @media (min-width: 1024px) {
   .show-lg { display: inline-flex; }
   .hide-lg { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot { animation: none; }
+  .btn,
+  .bar-fill,
+  .match-row { transition: none; }
+}
+
+/* ==========================================================================
+   Minimal Style Variant (data-style="minimal") — Warm Monochrome Essentials
+   ========================================================================== */
+
+:root[data-style="minimal"],
+:root[data-style="minimal"][data-theme="dark"] {
+  --bg: #11100f;
+  --sidebar: #11100f;
+  --card: #181715;
+  --content: #1f1e1b;
+  --border: #2c2a26;
+  --card-border: #24221f;
+  --fg: #f5f4f1;
+  --muted: #a39f98;
+  --placeholder: #7a766f;
+  --primary: #f5f4f1;
+  --primary-fg: #141312;
+  --secondary: #24221f;
+  --secondary-fg: #dfdcd6;
+  --success: #62be8f;
+  --warning: #e0af68;
+  --error: #e5534b;
+  accent-color: var(--primary);
+  scrollbar-color: var(--border) var(--bg);
+}
+
+:root[data-style="minimal"][data-theme="light"] {
+  --bg: #f7f6f4;
+  --sidebar: #f7f6f4;
+  --card: #ffffff;
+  --content: #efeeec;
+  --border: #dad7d1;
+  --card-border: #e6e4e0;
+  --fg: #1c1b19;
+  --muted: #5e5a54;
+  --placeholder: #7a766f;
+  --primary: #23211f;
+  --primary-fg: #ffffff;
+  --secondary: #efeeec;
+  --secondary-fg: #33312e;
+  --success: #1b5e43;
+  --warning: #8f5b0a;
+  --error: #b83228;
+  accent-color: var(--primary);
+  scrollbar-color: var(--border) var(--bg);
+}
+
+:where([data-style="minimal"]) {
+  /* Layout: calm centered cinema column */
+  & .container {
+    max-width: 920px;
+  }
+
+  & .main-stack {
+    padding-top: 24px;
+    padding-bottom: 72px;
+    gap: 32px;
+  }
+
+  /* Strip non-essential chrome, chips, pills, filters, and drawers */
+  & .brand-mark,
+  & .brand-sub,
+  & #nav-mode-pill,
+  & #nav-conn-pill:not(.pill-error),
+  & #btn-refresh-slate,
+  & #btn-theater-wide,
+  & #rail-slot,
+  & .hero-badges,
+  & .hero-sub-live,
+  & .hero-actions [data-xray],
+  & .source-bar,
+  & .live-status-chip,
+  & .live-stop-btn,
+  & .live-retry-btn,
+  & .live-stats-btn,
+  & .live-stats-hud,
+  & .live-unmute-btn .btn-icon,
+  & .matchboard-heading,
+  & .filter-select-advanced,
+  & .sport-tab[data-count="0"]:not(.active),
+  & .sport-count,
+  & .match-head,
+  & .match-rank-num,
+  & .match-note,
+  & .match-progress,
+  & .match-col-feed,
+  & .match-col-action [data-xray],
+  & .match-scheduled-badge,
+  & .match-expand,
+  & .filtered-footer,
+  & .filtered-list-card {
+    display: none;
+  }
+
+  /* Topbar: borderless at rest, controls wake up on hover/focus */
+  & .topbar {
+    background: color-mix(in oklab, var(--bg) 90%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom-color: transparent;
+    transition: border-color 0.2s ease;
+  }
+
+  & .topbar:hover,
+  & .topbar:focus-within {
+    border-bottom-color: color-mix(in oklab, var(--fg) 7%, transparent);
+  }
+
+  & .topbar-inner {
+    padding-block: 10px;
+  }
+
+  & .brand-title {
+    font-size: 13.5px;
+    font-weight: 550;
+    letter-spacing: -0.015em;
+    opacity: 0.72;
+    transition: opacity 0.18s ease;
+  }
+
+  & .topbar:hover .brand-title,
+  & .topbar:focus-within .brand-title {
+    opacity: 1;
+  }
+
+  & .toolbar-actions {
+    gap: 2px;
+    opacity: 0.42;
+    transition: opacity 0.18s ease;
+  }
+
+  & .topbar:hover .toolbar-actions,
+  & .topbar:focus-within .toolbar-actions {
+    opacity: 1;
+  }
+
+  & .toolbar-actions .btn {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 4px 9px;
+  }
+
+  & .toolbar-actions .btn:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--fg) 6%, transparent);
+    border-color: transparent;
+    color: var(--fg);
+  }
+
+  & #btn-reset-auto {
+    color: var(--fg);
+  }
+
+  /* Single-column theater stage */
+  & .theater-grid,
+  & .theater-grid.wide {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  & #theater-grid > .min-w-0 > .card {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+  }
+
+  /* Hero header: clean typographic line; quiet Pin/Skip text actions appear only on hover/focus */
+  & .hero-header {
+    background: transparent;
+    padding: 0 0 12px;
+    border-bottom: none;
+    gap: 8px;
+  }
+
+  & .hero-meta {
+    gap: 4px;
+  }
+
+  & .hero-headline-row {
+    gap: 12px;
+    align-items: baseline;
+  }
+
+  & .hero-title {
+    font-size: clamp(1.12rem, 0.96rem + 0.7vw, 1.35rem);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+
+  & .matchup-headline {
+    column-gap: 26px;
+  }
+
+  & .matchup-row {
+    column-gap: 20px;
+  }
+
+  & .team-rank {
+    font-size: 0.76em;
+    font-weight: 400;
+    opacity: 0.56;
+  }
+
+  & .matchup-side.is-leading .team-name {
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  & .matchup-side.is-leading .team-score {
+    color: var(--fg);
+    font-weight: 700;
+    font-size: 1.06em;
+  }
+
+  & .matchup-side.is-trailing .team-name {
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  & .matchup-side.is-trailing .team-score {
+    color: var(--muted);
+    font-weight: 450;
+    opacity: 0.8;
+  }
+
+  & .match-row:hover .matchup-side.is-trailing .team-name {
+    color: var(--secondary-fg);
+  }
+
+  & .match-row:hover .matchup-side.is-trailing .team-score {
+    color: var(--secondary-fg);
+    opacity: 0.9;
+  }
+
+  & .hero-actions {
+    gap: 2px;
+    opacity: 0;
+    transition: opacity 0.18s ease;
+  }
+
+  & .hero-header:hover .hero-actions,
+  & .hero-header:focus-within .hero-actions {
+    opacity: 1;
+  }
+
+  & .hero-actions .btn {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-weight: 500;
+  }
+
+  & .hero-actions .btn:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--fg) 6%, transparent);
+    border-color: transparent;
+    color: var(--fg);
+  }
+
+  & .hero-actions .btn-primary {
+    background: transparent;
+    color: var(--fg);
+    border-color: transparent;
+  }
+
+  & .hero-actions .btn-danger-ghost:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--error) 10%, transparent);
+    border-color: transparent;
+    color: var(--error);
+  }
+
+  /* Calm live clock text: keep crimson dot for live pulse, tone clock text to muted */
+  & .hero-headline-row .text-error,
+  & .match-col-status .text-error,
+  & .match-col-rank .text-error {
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  & .match-row:hover .text-error,
+  & .match-row-wrap.is-on .text-error {
+    color: var(--secondary-fg);
+  }
+
+  & .halftime-ribbon {
+    margin-bottom: 12px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in oklab, var(--warning) 24%, transparent);
+    background: color-mix(in oklab, var(--warning) 6%, transparent);
+  }
+
+  /* Video shell: quiet hairline frame, frosted overlay button that brightens on hover */
+  & .live-player-shell {
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid color-mix(in oklab, var(--fg) 7%, transparent);
+    box-shadow: 0 14px 36px rgb(0 0 0 / 22%);
+    transition: border-color 0.2s ease;
+  }
+
+  & .live-player-shell:hover {
+    border-color: color-mix(in oklab, var(--fg) 14%, transparent);
+  }
+
+  & .live-overlay {
+    background: rgb(17 16 15 / 86%);
+  }
+
+  & .live-overlay-title {
+    font-weight: 550;
+  }
+
+  & .live-overlay-sub {
+    color: #9e9a92;
+    text-wrap: balance;
+  }
+
+  & .live-overlay .btn-primary {
+    background: rgb(245 244 241 / 10%);
+    color: #f5f4f1;
+    border-color: rgb(245 244 241 / 20%);
+    border-radius: 999px;
+    padding: 6px 16px;
+    font-weight: 500;
+    backdrop-filter: blur(8px);
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  }
+
+  & .live-overlay .btn-primary:hover:not(:disabled) {
+    background: #f5f4f1;
+    color: #141312;
+    border-color: #f5f4f1;
+  }
+
+  /* Hide bottom control bar completely during live Smart Sports playback;
+     float only a subtle Unmute button while muted (and hide it once unmuted or overlay visible). */
+  & #app-root:not([data-status="off_air"]) .live-player-shell[data-player-channel="smart_sports"] .live-channel-select {
+    display: none;
+  }
+
+  & #app-root:not([data-status="off_air"]) .live-player-shell[data-player-channel="smart_sports"][data-muted="false"] .live-control-bar,
+  & #app-root:not([data-status="off_air"]) .live-player-shell[data-player-channel="smart_sports"]:has(.live-overlay:not([hidden])) .live-control-bar {
+    display: none;
+  }
+
+  & #app-root:not([data-status="off_air"]) .live-player-shell[data-player-channel="smart_sports"][data-muted="true"] .live-control-bar {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 4;
+    padding: 0;
+    background: transparent;
+    border: none;
+  }
+
+  & #app-root:not([data-status="off_air"]) .live-player-shell[data-player-channel="smart_sports"][data-muted="true"] .live-unmute-btn {
+    background: rgb(17 16 15 / 58%);
+    color: #f5f4f1;
+    border: 1px solid rgb(245 244 241 / 18%);
+    backdrop-filter: blur(8px);
+    border-radius: 999px;
+    padding: 5px 13px;
+    opacity: 0.78;
+    transition: opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+  }
+
+  & #app-root:not([data-status="off_air"]) .live-player-shell[data-player-channel="smart_sports"][data-muted="true"] .live-unmute-btn:hover:not(:disabled) {
+    opacity: 1;
+    background: rgb(17 16 15 / 88%);
+    border-color: rgb(245 244 241 / 48%);
+  }
+
+  /* Fallback control bar (shown only when off-air or on a manual fallback channel) */
+  & .live-control-bar {
+    background: var(--card);
+    border-top: 1px solid color-mix(in oklab, var(--fg) 7%, transparent);
+    padding: 8px 12px;
+  }
+
+  & .live-player-shell[data-muted="false"] .live-unmute-btn {
+    display: none;
+  }
+
+  & .live-channel-select {
+    border-radius: 6px;
+    padding-inline: 10px;
+    background: var(--content);
+    border-color: var(--border);
+  }
+
+  /* Plain typographic sport label (no pill/box chrome) */
+  & .badge[class*="sport-"] {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 550;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 0;
+    border-radius: 0;
+    opacity: 0.72;
+    transition: opacity 0.15s ease;
+  }
+
+  & .match-row:hover .badge[class*="sport-"],
+  & .match-row-wrap.is-on .badge[class*="sport-"] {
+    opacity: 1;
+  }
+
+  /* Games list — subdued underline tabs + ghost inline filter + hover-lifted rows */
+  & .matchboard-section {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  & .sport-strip {
+    grid-row: 1;
+    gap: 18px;
+    padding: 0 2px;
+    border-bottom: 1px solid color-mix(in oklab, var(--fg) 7%, transparent);
+  }
+
+  & .sport-tab {
+    background: transparent;
+    border: none;
+    border-bottom: 1.5px solid transparent;
+    border-radius: 0;
+    color: var(--muted);
+    opacity: 0.58;
+    padding: 8px 0;
+    margin-bottom: -1px;
+    font-size: 13px;
+    font-weight: 500;
+    transition: color 0.16s ease, opacity 0.16s ease, border-color 0.16s ease;
+  }
+
+  & .sport-strip:hover .sport-tab:not(.active),
+  & .sport-strip:focus-within .sport-tab:not(.active) {
+    opacity: 0.82;
+  }
+
+  & .sport-tab:hover:not(.active) {
+    opacity: 1;
+    color: var(--fg);
+  }
+
+  & .sport-tab.active {
+    background: transparent;
+    color: var(--fg);
+    opacity: 0.92;
+    border-bottom-color: color-mix(in oklab, var(--fg) 52%, transparent);
+    font-weight: 550;
+  }
+
+  & .sport-strip:hover .sport-tab.active {
+    opacity: 1;
+    border-bottom-color: var(--fg);
+  }
+
+  & .matchboard-controls {
+    grid-row: 2;
+    padding: 8px 0 6px;
+    justify-content: flex-end;
+  }
+
+  & .input-search {
+    width: 100%;
+    background: transparent;
+    border: none;
+    border-bottom: 1.5px solid transparent;
+    border-radius: 0;
+    padding: 5px 2px;
+    margin-bottom: -1px;
+    font-size: 13px;
+    color: var(--fg);
+    opacity: 0.45;
+    transition: width 0.18s ease, opacity 0.16s ease, border-color 0.16s ease;
+  }
+
+  & .input-search::placeholder {
+    color: var(--muted);
+  }
+
+  & .matchboard-section:hover .input-search,
+  & .input-search:not(:placeholder-shown) {
+    opacity: 0.82;
+  }
+
+  & .input-search:hover {
+    opacity: 1;
+    border-bottom-color: color-mix(in oklab, var(--fg) 22%, transparent);
+  }
+
+  & .input-search:focus-visible {
+    opacity: 1;
+    outline: 2px solid transparent;
+    border-bottom-color: var(--fg);
+  }
+
+  & .match-table {
+    grid-row: 3;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+    padding-top: 4px;
+  }
+
+  & .match-row-wrap {
+    border-top: none;
+    border-bottom: 1px solid color-mix(in oklab, var(--fg) 5%, transparent);
+    transition: border-color 0.15s ease;
+  }
+
+  & .match-row-wrap:last-child {
+    border-bottom-color: transparent;
+  }
+
+  & .match-row-wrap.is-on {
+    background: transparent;
+  }
+
+  & .match-row-wrap.is-upcoming .match-row {
+    cursor: default;
+    opacity: 0.56;
+  }
+
+  & .match-row-wrap.is-upcoming .match-row:hover {
+    background: transparent;
+    opacity: 0.72;
+  }
+
+  & .match-row {
+    padding: 13px 8px;
+    gap: 12px;
+    border-radius: 8px;
+    opacity: 0.76;
+    transition: background 0.15s ease, opacity 0.15s ease;
+  }
+
+  & .match-row-wrap.is-on .match-row {
+    opacity: 1;
+  }
+
+  & .match-row:hover,
+  & .match-row:focus-within {
+    opacity: 1;
+    background: color-mix(in oklab, var(--fg) 4.5%, transparent);
+  }
+
+  & .match-teams {
+    font-size: 14px;
+    font-weight: 400;
+  }
+
+  & .match-row-wrap.is-on .match-teams .matchup-side.is-leading .team-name {
+    font-weight: 650;
+  }
+
+  & .match-fav-star {
+    color: var(--muted);
+    opacity: 0.42;
+    font-size: 11px;
+    transition: color 0.15s ease, opacity 0.15s ease;
+  }
+
+  & .match-row:hover .match-fav-star,
+  & .match-row-wrap.is-on .match-fav-star {
+    color: var(--warning);
+    opacity: 0.9;
+  }
+
+  & .match-col-action .btn-primary {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    padding: 4px 2px;
+    font-weight: 500;
+    opacity: 0;
+    transition: opacity 0.15s ease, color 0.15s ease;
+  }
+
+  & .match-row:hover .match-col-action .btn-primary,
+  & .match-row:focus-within .match-col-action .btn-primary {
+    opacity: 1;
+    color: var(--fg);
+  }
+
+  & .match-col-action .badge.tint-success {
+    background: transparent;
+    border-color: transparent;
+    color: var(--success);
+    opacity: 0.78;
+    font-weight: 500;
+    padding: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  & .match-row:hover .match-col-action .badge.tint-success {
+    opacity: 1;
+  }
+
+  & .toast {
+    border-color: color-mix(in oklab, var(--fg) 14%, transparent);
+    border-radius: 999px;
+    padding: 7px 14px;
+  }
+}
+
+:where([data-style="minimal"][data-theme="light"]) .live-player-shell {
+  box-shadow: 0 10px 28px rgb(28 27 25 / 8%);
+}
+
+@media (hover: none) {
+  :where([data-style="minimal"]) .toolbar-actions,
+  :where([data-style="minimal"]) .hero-actions,
+  :where([data-style="minimal"]) .match-col-action .btn-primary {
+    opacity: 0.78;
+  }
+}
+
+@media (min-width: 640px) {
+  :where([data-style="minimal"]) .matchboard-section {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+
+  :where([data-style="minimal"]) .sport-strip {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  :where([data-style="minimal"]) .matchboard-controls {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 0 2px 0 16px;
+    border-bottom: 1px solid color-mix(in oklab, var(--fg) 7%, transparent);
+  }
+
+  :where([data-style="minimal"]) .input-search {
+    width: 112px;
+    padding: 8px 0;
+    text-align: right;
+  }
+
+  :where([data-style="minimal"]) .input-search:focus-visible {
+    width: 168px;
+    text-align: left;
+  }
+
+  :where([data-style="minimal"]) .match-table {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+@media (min-width: 1024px) {
+  :where([data-style="minimal"]) .match-row {
+    grid-template-columns: 44px minmax(0, 1fr) auto 64px;
+    gap: 16px;
+  }
+}
+
+@media (pointer: coarse) {
+  :where([data-style="minimal"]) .btn {
+    min-block-size: 38px;
+  }
+}
+
+@media (forced-colors: active) {
+  :root[data-style="minimal"] {
+    --bg: Canvas;
+    --sidebar: Canvas;
+    --card: Canvas;
+    --content: Canvas;
+    --border: ButtonBorder;
+    --card-border: ButtonBorder;
+    --fg: CanvasText;
+    --muted: GrayText;
+    --primary: ButtonFace;
+    --primary-fg: ButtonText;
+    --secondary: Canvas;
+    --secondary-fg: CanvasText;
+  }
+
+  :where([data-style="minimal"]) .live-player-shell {
+    box-shadow: none;
+  }
+
+  :where([data-style="minimal"]) .input-search:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
