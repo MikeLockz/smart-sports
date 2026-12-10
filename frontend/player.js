@@ -1,4 +1,5 @@
 export const SMART_SPORTS_CHANNEL_ID = '990001';
+export const MAX_RECONNECT_ATTEMPTS = 24;
 
 const PREFERRED_FALLBACK_NAMES = [
   'ESPN',
@@ -84,6 +85,9 @@ export function describeStreamError({ statusCode, channelId, sportsState } = {})
       ? `Smart Sports is off-air (next: ${next}). Pick a live channel below.`
       : 'Smart Sports is off-air (no live games). Pick a live channel below.';
   }
+  if (code === 401 || code === 403) {
+    return 'Session expired. Refresh the page to sign back in.';
+  }
   if (code === 409) {
     return 'Stream slot is in use by another player. Click Retry once free.';
   }
@@ -91,6 +95,76 @@ export function describeStreamError({ statusCode, channelId, sportsState } = {})
     return 'Live TV upstream is temporarily unavailable. Click Retry.';
   }
   return 'Live stream interrupted. Click Retry or switch channels.';
+}
+
+export function classifyReconnect({
+  reason = 'error',
+  statusCode = 0,
+  channelId = SMART_SPORTS_CHANNEL_ID,
+  errorType = ''
+} = {}) {
+  const code = Number(statusCode || 0);
+  if (code === 404 && String(channelId) === SMART_SPORTS_CHANNEL_ID) {
+    return { shouldRetry: false, reason: 'off_air', baseDelayMs: 0 };
+  }
+  if (code === 401 || code === 403) {
+    return { shouldRetry: false, reason: 'auth_required', baseDelayMs: 0 };
+  }
+  if (code === 409) {
+    return { shouldRetry: false, reason: 'slot_busy', baseDelayMs: 0 };
+  }
+  if (code === 429) {
+    return { shouldRetry: true, reason: 'rate_limited', baseDelayMs: 5000 };
+  }
+  if (reason === 'eof' || reason === 'ended' || reason === 'stall_timeout' || reason === 'tune_timeout') {
+    return { shouldRetry: true, reason, baseDelayMs: 1500 };
+  }
+  return {
+    shouldRetry: true,
+    reason: errorType ? String(errorType) : String(reason || 'error'),
+    baseDelayMs: 1500
+  };
+}
+
+export function computeReconnectDelayMs(
+  attempt,
+  { baseDelayMs = 1500, maxDelayMs = 30000, jitterRatio = 0.2, random = Math.random } = {}
+) {
+  const n = Math.max(1, Number(attempt || 1));
+  const base = Math.max(250, Number(baseDelayMs || 1500));
+  const cap = Math.max(base, Number(maxDelayMs || 30000));
+  const exp = Math.min(cap, Math.round(base * Math.pow(1.75, n - 1)));
+  const r = Number(random());
+  const clampedRandom = Number.isFinite(r) ? Math.max(0, Math.min(1, r)) : 0;
+  const jitter = Math.round(exp * Math.max(0, Number(jitterRatio || 0)) * clampedRandom);
+  return Math.min(cap, exp + jitter);
+}
+
+export function isPlaybackStalled({
+  hasPlayed = false,
+  paused = false,
+  autoplayBlocked = false,
+  hidden = false,
+  startedAt = 0,
+  lastProgressAt = 0,
+  now = Date.now(),
+  tuneTimeoutMs = 15000,
+  stallTimeoutMs = 12000,
+  hiddenStallTimeoutMs = 30000
+} = {}) {
+  if (!hasPlayed) {
+    if (autoplayBlocked) return null;
+    if (startedAt > 0 && now - startedAt >= tuneTimeoutMs) {
+      return 'tune_timeout';
+    }
+    return null;
+  }
+  if (paused) return null;
+  const limit = hidden ? hiddenStallTimeoutMs : stallTimeoutMs;
+  if (lastProgressAt > 0 && now - lastProgressAt >= limit) {
+    return 'stall_timeout';
+  }
+  return null;
 }
 
 function createEl(tag, attrs = {}, ...children) {
@@ -169,6 +243,16 @@ export function mountLivePlayer(mountEl) {
   let switchTimer = null;
   let telemetryTimer = null;
   let hudTimer = null;
+  let reconnectTimer = null;
+  let reconnectResetTimer = null;
+  let reconnectAttempts = 0;
+  let waitingForReconnect = false;
+  let autoplayBlocked = false;
+  let bootstrapped = false;
+  let terminalErrorCode = 0;
+  let lastProgressAt = 0;
+  let lastVideoTime = -1;
+  let lastTotalFrames = -1;
   let isStopped = false;
   let loadSeq = 0;
   let statsVisible = false;
@@ -381,6 +465,17 @@ export function mountLivePlayer(mountEl) {
     renderStatsHud();
   }
 
+  function clearReconnectTimers() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (reconnectResetTimer) {
+      clearTimeout(reconnectResetTimer);
+      reconnectResetTimer = null;
+    }
+  }
+
   function destroyEngine() {
     if (switchTimer) {
       clearTimeout(switchTimer);
@@ -393,6 +488,10 @@ export function mountLivePlayer(mountEl) {
     if (hudTimer) {
       clearInterval(hudTimer);
       hudTimer = null;
+    }
+    if (reconnectResetTimer) {
+      clearTimeout(reconnectResetTimer);
+      reconnectResetTimer = null;
     }
     if (mpegtsPlayer) {
       try {
@@ -408,6 +507,86 @@ export function mountLivePlayer(mountEl) {
       video.removeAttribute('src');
       video.load();
     } catch (_) {}
+  }
+
+  function scheduleReconnect({ reason = 'error', statusCode = 0, errorType = '' } = {}) {
+    if (isStopped) return;
+
+    const policy = classifyReconnect({
+      reason,
+      statusCode,
+      channelId: activeChannelId,
+      errorType,
+      sportsState
+    });
+
+    if (!policy.shouldRetry) {
+      waitingForReconnect = false;
+      terminalErrorCode = statusCode === 404 ? 0 : Number(statusCode || 1);
+      clearReconnectTimers();
+      destroyEngine();
+      const statusLabel = statusCode === 404
+        ? 'Off-Air'
+        : statusCode === 409
+          ? 'Slot Busy'
+          : (statusCode === 401 || statusCode === 403)
+            ? 'Sign-In Required'
+            : 'Stream Error';
+      setStatus('error', statusLabel);
+      showOverlay(
+        activeChannelName,
+        describeStreamError({ statusCode, channelId: activeChannelId, sportsState }),
+        { showRetry: true }
+      );
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      waitingForReconnect = true;
+      clearReconnectTimers();
+      destroyEngine();
+      setStatus('loading', 'Offline · waiting for network…');
+      showOverlay(
+        `${activeChannelName} paused`,
+        'Network offline — will automatically reconnect when back online.',
+        { showRetry: true }
+      );
+      return;
+    }
+
+    reconnectAttempts += 1;
+    if (reconnectAttempts > MAX_RECONNECT_ATTEMPTS) {
+      waitingForReconnect = true;
+      clearReconnectTimers();
+      destroyEngine();
+      setStatus('error', 'Stream Error');
+      showOverlay(
+        activeChannelName,
+        describeStreamError({ statusCode, channelId: activeChannelId, sportsState }),
+        { showRetry: true }
+      );
+      return;
+    }
+
+    const delayMs = computeReconnectDelayMs(reconnectAttempts, { baseDelayMs: policy.baseDelayMs });
+    waitingForReconnect = true;
+    clearReconnectTimers();
+    destroyEngine();
+
+    const secs = Math.max(1, Math.round(delayMs / 1000));
+    setStatus('loading', `Reconnecting ${activeChannelName}… (${reconnectAttempts})`);
+    showOverlay(
+      `Reconnecting ${activeChannelName}…`,
+      `Stream interrupted — retrying automatically in ${secs}s (attempt ${reconnectAttempts}).`,
+      { showRetry: true }
+    );
+
+    const expectedSeq = loadSeq;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (isStopped || expectedSeq !== loadSeq) return;
+      startStream(activeChannelId, { isAutoReconnect: true });
+    }, delayMs);
   }
 
   function populateChannels() {
@@ -449,18 +628,28 @@ export function mountLivePlayer(mountEl) {
     return found ? String(found.name) : `Channel ${id}`;
   }
 
-  function startStream(channelId, { delayMs = 0 } = {}) {
+  function startStream(channelId, { delayMs = 0, isAutoReconnect = false } = {}) {
     const url = resolveStreamUrl(channelId);
     if (!url) return;
 
     const seq = ++loadSeq;
     isStopped = false;
+    waitingForReconnect = false;
+    autoplayBlocked = false;
+    terminalErrorCode = 0;
+    if (!isAutoReconnect) {
+      reconnectAttempts = 0;
+    }
+    lastProgressAt = 0;
+    lastVideoTime = -1;
+    lastTotalFrames = -1;
     activeChannelId = String(channelId);
     activeChannelName = lookupChannelName(activeChannelId);
     if (channelSelect.querySelector(`option[value="${activeChannelId}"]`)) {
       channelSelect.value = activeChannelId;
     }
     syncStopPlayUi();
+    clearReconnectTimers();
     destroyEngine();
 
     const mpegts = globalThis.mpegts;
@@ -518,6 +707,14 @@ export function mountLivePlayer(mountEl) {
           });
         }
 
+        if (mpegts.Events.LOADING_COMPLETE) {
+          mpegtsPlayer.on(mpegts.Events.LOADING_COMPLETE, () => {
+            if (seq !== loadSeq || isStopped) return;
+            sendTelemetry('eof');
+            scheduleReconnect({ reason: 'eof' });
+          });
+        }
+
         mpegtsPlayer.on(mpegts.Events.ERROR, (errorType, errorDetail, errorInfo) => {
           if (seq !== loadSeq || isStopped) return;
           const statusCode = errorInfo?.code || errorDetail?.code || 0;
@@ -526,14 +723,7 @@ export function mountLivePlayer(mountEl) {
             errorType: String(errorType || 'Error').slice(0, 48),
             errorDetail: String(typeof errorDetail === 'string' ? errorDetail : (errorInfo?.msg || 'unknown')).slice(0, 64)
           });
-          const msg = describeStreamError({
-            statusCode,
-            channelId: activeChannelId,
-            sportsState
-          });
-          destroyEngine();
-          setStatus('error', statusCode === 404 ? 'Off-Air' : statusCode === 409 ? 'Slot Busy' : 'Stream Error');
-          showOverlay(activeChannelName, msg, { showRetry: true });
+          scheduleReconnect({ reason: 'error', statusCode, errorType });
         });
 
         telemetryTimer = setInterval(() => {
@@ -545,6 +735,32 @@ export function mountLivePlayer(mountEl) {
           if (seq !== loadSeq || isStopped) return;
           sampleVideoQuality();
           renderStatsHud();
+          const now = Date.now();
+          if (
+            video.currentTime > lastVideoTime + 0.01 ||
+            (lastTotalFrames >= 0 && diag.totalFrames > lastTotalFrames)
+          ) {
+            lastVideoTime = video.currentTime;
+            lastTotalFrames = diag.totalFrames;
+            lastProgressAt = now;
+          }
+          const stallReason = isPlaybackStalled({
+            hasPlayed: diag.hasPlayed,
+            paused: video.paused,
+            autoplayBlocked,
+            hidden: typeof document !== 'undefined' && document.hidden,
+            startedAt: diag.startedAt,
+            lastProgressAt,
+            now
+          });
+          if (stallReason) {
+            sendTelemetry('stall_reconnect', {
+              errorType: stallReason,
+              stallMs: now - (lastProgressAt || diag.startedAt)
+            });
+            scheduleReconnect({ reason: stallReason });
+            return;
+          }
           if (diag.hasPlayed && (diag.droppedFrames - diag.lastReportedDropped) >= 20) {
             sendTelemetry('periodic');
           }
@@ -559,6 +775,8 @@ export function mountLivePlayer(mountEl) {
             video.muted = true;
             syncAudioUi();
             video.play().catch(() => {
+              if (seq !== loadSeq || isStopped) return;
+              autoplayBlocked = true;
               showOverlay(`Ready: ${activeChannelName}`, 'Click Retry Stream or press Play to start.', { showRetry: true });
             });
           });
@@ -579,10 +797,25 @@ export function mountLivePlayer(mountEl) {
 
   video.addEventListener('playing', () => {
     if (isStopped) return;
+    waitingForReconnect = false;
+    autoplayBlocked = false;
+    lastProgressAt = Date.now();
+    lastVideoTime = video.currentTime;
+    sampleVideoQuality();
+    lastTotalFrames = diag.totalFrames;
     hideOverlay();
     const prefix = activeChannelId === SMART_SPORTS_CHANNEL_ID ? 'LIVE' : 'LIVE';
     setStatus('live', `${prefix} · ${activeChannelName}`);
     syncAudioUi();
+    if (reconnectAttempts > 0 && !reconnectResetTimer) {
+      const stableSeq = loadSeq;
+      reconnectResetTimer = setTimeout(() => {
+        reconnectResetTimer = null;
+        if (!isStopped && stableSeq === loadSeq && diag.hasPlayed) {
+          reconnectAttempts = 0;
+        }
+      }, 10000);
+    }
     if (!diag.hasPlayed) {
       diag.hasPlayed = true;
       diag.stallStartedAt = 0;
@@ -595,6 +828,12 @@ export function mountLivePlayer(mountEl) {
         sendTelemetry('stall', { stallMs });
       }
     }
+  });
+
+  video.addEventListener('ended', () => {
+    if (isStopped || !mpegtsPlayer) return;
+    sendTelemetry('ended');
+    scheduleReconnect({ reason: 'ended' });
   });
 
   video.addEventListener('waiting', () => {
@@ -636,7 +875,10 @@ export function mountLivePlayer(mountEl) {
     } else {
       if (diag.hasPlayed) sendTelemetry('stop');
       isStopped = true;
+      waitingForReconnect = false;
+      reconnectAttempts = 0;
       loadSeq++;
+      clearReconnectTimers();
       destroyEngine();
       setStatus('idle', 'Stopped (slot released)');
       showOverlay('Live stream stopped', 'IPTV slot released. Click Watch Live to resume.', { showRetry: false });
@@ -657,11 +899,50 @@ export function mountLivePlayer(mountEl) {
     startStream(nextId, { delayMs: 250 });
   });
 
+  const handleOnline = () => {
+    if (isStopped || !waitingForReconnect) return;
+    reconnectAttempts = 0;
+    startStream(activeChannelId, { delayMs: 500, isAutoReconnect: true });
+  };
+
+  const handleVisibilityChange = () => {
+    if (isStopped || (typeof document !== 'undefined' && document.hidden)) return;
+    if (waitingForReconnect) {
+      reconnectAttempts = 0;
+      startStream(activeChannelId, { delayMs: 400, isAutoReconnect: true });
+      return;
+    }
+    if (mpegtsPlayer && !video.paused) {
+      const stallReason = isPlaybackStalled({
+        hasPlayed: diag.hasPlayed,
+        paused: video.paused,
+        autoplayBlocked,
+        hidden: false,
+        startedAt: diag.startedAt,
+        lastProgressAt,
+        now: Date.now()
+      });
+      if (stallReason) {
+        sendTelemetry('stall_reconnect', {
+          errorType: stallReason,
+          stallMs: Date.now() - (lastProgressAt || diag.startedAt)
+        });
+        scheduleReconnect({ reason: stallReason });
+      }
+    }
+  };
+
   const handlePageHide = () => {
     isStopped = true;
+    waitingForReconnect = false;
     loadSeq++;
+    clearReconnectTimers();
     destroyEngine();
+    window.removeEventListener('online', handleOnline);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
   };
+  window.addEventListener('online', handleOnline);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('beforeunload', handlePageHide);
 
@@ -688,6 +969,7 @@ export function mountLivePlayer(mountEl) {
       channelSelect.value = activeChannelId;
     }
 
+    bootstrapped = true;
     startStream(activeChannelId);
   }
 
@@ -704,6 +986,10 @@ export function mountLivePlayer(mountEl) {
 
     if (prevToken && nextToken && nextToken !== prevToken) {
       if (nextState.status === 'off_air') {
+        waitingForReconnect = false;
+        terminalErrorCode = 0;
+        reconnectAttempts = 0;
+        clearReconnectTimers();
         destroyEngine();
         setStatus('idle', 'Smart Sports Off-Air');
         showOverlay(
@@ -714,6 +1000,18 @@ export function mountLivePlayer(mountEl) {
       } else {
         startStream(SMART_SPORTS_CHANNEL_ID, { delayMs: 1200 });
       }
+      return;
+    }
+
+    if (
+      bootstrapped &&
+      nextState.status !== 'off_air' &&
+      !mpegtsPlayer &&
+      !reconnectTimer &&
+      !switchTimer &&
+      terminalErrorCode === 0
+    ) {
+      startStream(SMART_SPORTS_CHANNEL_ID, { delayMs: 500, isAutoReconnect: true });
       return;
     }
 
