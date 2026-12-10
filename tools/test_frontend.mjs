@@ -5,10 +5,14 @@ import { SPORTS, isTier2Sport } from '../frontend/sports-meta.js';
 import { calcTotal, evaluateDirector, filterUniverse, countLiveBySport, countGamesBySport } from '../frontend/director.js';
 import {
   SMART_SPORTS_CHANNEL_ID,
+  MAX_RECONNECT_ATTEMPTS,
   buildStreamUrl,
   resolveStreamUrl,
   pickInitialChannel,
   describeStreamError,
+  classifyReconnect,
+  computeReconnectDelayMs,
+  isPlaybackStalled,
   buildPlayerConfig,
   computeBufferAhead,
   formatStatsSummary
@@ -220,6 +224,53 @@ test('player error descriptions distinguish off-air, busy slot, and upstream err
 
   const busy = describeStreamError({ statusCode: 409, channelId: '18' });
   assert.match(busy, /in use/i);
+
+  const auth = describeStreamError({ statusCode: 401, channelId: SMART_SPORTS_CHANNEL_ID });
+  assert.match(auth, /session expired/i);
+});
+
+test('player reconnect policy retries transient drops/EOFs and skips off-air, auth, and busy errors', () => {
+  assert.equal(classifyReconnect({ reason: 'eof' }).shouldRetry, true);
+  assert.equal(classifyReconnect({ reason: 'ended' }).shouldRetry, true);
+  assert.equal(classifyReconnect({ reason: 'stall_timeout' }).shouldRetry, true);
+  assert.equal(classifyReconnect({ reason: 'error', statusCode: 0, errorType: 'NetworkError' }).shouldRetry, true);
+  assert.equal(classifyReconnect({ reason: 'error', statusCode: 502 }).shouldRetry, true);
+  assert.equal(classifyReconnect({ reason: 'error', statusCode: 503 }).shouldRetry, true);
+
+  const rateLimited = classifyReconnect({ reason: 'error', statusCode: 429 });
+  assert.equal(rateLimited.shouldRetry, true);
+  assert.ok(rateLimited.baseDelayMs >= 5000);
+
+  assert.equal(classifyReconnect({ statusCode: 404, channelId: SMART_SPORTS_CHANNEL_ID }).shouldRetry, false);
+  assert.equal(classifyReconnect({ statusCode: 401, channelId: SMART_SPORTS_CHANNEL_ID }).shouldRetry, false);
+  assert.equal(classifyReconnect({ statusCode: 403, channelId: SMART_SPORTS_CHANNEL_ID }).shouldRetry, false);
+  assert.equal(classifyReconnect({ statusCode: 409, channelId: '18' }).shouldRetry, false);
+
+  assert.ok(MAX_RECONNECT_ATTEMPTS >= 10);
+  const d1 = computeReconnectDelayMs(1, { baseDelayMs: 1500, maxDelayMs: 30000, random: () => 0 });
+  const d2 = computeReconnectDelayMs(2, { baseDelayMs: 1500, maxDelayMs: 30000, random: () => 0 });
+  const d1Jitter = computeReconnectDelayMs(1, { baseDelayMs: 1500, maxDelayMs: 30000, jitterRatio: 0.2, random: () => 1 });
+  const dCap = computeReconnectDelayMs(20, { baseDelayMs: 1500, maxDelayMs: 30000, random: () => 1 });
+  assert.equal(d1, 1500);
+  assert.ok(d2 > d1);
+  assert.equal(d1Jitter, 1800);
+  assert.equal(dCap, 30000);
+});
+
+test('player stall watchdog catches frozen video and hung tunes without interrupting paused or autoplay-blocked state', () => {
+  assert.equal(isPlaybackStalled({ hasPlayed: false, paused: true, startedAt: 1000, now: 17000 }), 'tune_timeout');
+  assert.equal(isPlaybackStalled({ hasPlayed: false, paused: true, autoplayBlocked: true, startedAt: 1000, now: 30000 }), null);
+  assert.equal(isPlaybackStalled({ hasPlayed: true, paused: true, lastProgressAt: 1000, now: 60000 }), null);
+  assert.equal(isPlaybackStalled({ hasPlayed: true, paused: false, hidden: false, lastProgressAt: 1000, now: 12500 }), null);
+  assert.equal(isPlaybackStalled({ hasPlayed: true, paused: false, hidden: false, lastProgressAt: 1000, now: 13500 }), 'stall_timeout');
+  assert.equal(isPlaybackStalled({ hasPlayed: true, paused: false, hidden: true, lastProgressAt: 1000, now: 20000 }), null);
+  assert.equal(isPlaybackStalled({ hasPlayed: true, paused: false, hidden: true, lastProgressAt: 1000, now: 32000 }), 'stall_timeout');
+
+  const playerJs = fs.readFileSync(new URL('../frontend/player.js', import.meta.url), 'utf8');
+  assert.match(playerJs, /LOADING_COMPLETE/);
+  assert.match(playerJs, /addEventListener\('ended'/);
+  assert.match(playerJs, /addEventListener\('online'/);
+  assert.match(playerJs, /addEventListener\('visibilitychange'/);
 });
 
 test('player config enables worker/stash jitter buffer and relaxes live latency chasing', () => {
