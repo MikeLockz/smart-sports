@@ -14,6 +14,8 @@ let logQueue = [];
 let umamiQueue = [];
 let flushTimer = null;
 let umamiDrainTimer = null;
+let umamiDraining = false;
+let identifyPending = false;
 let initialized = false;
 
 export function generateHexId(byteLen) {
@@ -212,22 +214,50 @@ export function setUserContext(next) {
 
 function drainUmamiQueue() {
   const umami = globalThis.window?.umami;
-  if (!umami) return false;
-  while (umamiQueue.length > 0) {
+  if (!umami || identifyPending) return false;
+  if (umamiDraining) return true;
+  umamiDraining = true;
+
+  const step = () => {
+    if (identifyPending || umamiQueue.length === 0) {
+      umamiDraining = false;
+      return;
+    }
     const item = umamiQueue.shift();
+    let pending = null;
     try {
       if (item.type === 'identify' && typeof umami.identify === 'function') {
-        umami.identify(item.id, item.data);
+        pending = umami.identify(item.id, item.data);
+      } else if (item.type === 'pageview' && typeof umami.track === 'function') {
+        pending = umami.track();
       } else if (item.type === 'track' && typeof umami.track === 'function') {
-        umami.track(item.name, item.props);
+        if (userCtx.ingress && (!item.props.ingress || item.props.ingress === 'unknown')) {
+          item.props.ingress = userCtx.ingress;
+        }
+        pending = umami.track(item.name, item.props);
       }
     } catch (_) {}
-  }
+
+    if (pending && typeof pending.then === 'function') {
+      pending.then(step, step);
+    } else {
+      step();
+    }
+  };
+
+  step();
   return true;
 }
 
 function scheduleUmamiDrain() {
-  if (drainUmamiQueue() || umamiDrainTimer || typeof setInterval !== 'function') return;
+  if (drainUmamiQueue()) {
+    if (umamiDrainTimer) {
+      clearInterval(umamiDrainTimer);
+      umamiDrainTimer = null;
+    }
+    return;
+  }
+  if (umamiDrainTimer || typeof setInterval !== 'function') return;
   let attempts = 0;
   umamiDrainTimer = setInterval(() => {
     attempts += 1;
@@ -368,15 +398,20 @@ export async function tracedFetch(url, init = {}, { spanName = '', attrs = {}, f
   }
 }
 
-function identifyCurrentUser() {
-  if (typeof globalThis.fetch !== 'function') return;
-  globalThis.fetch(ME_URL, { cache: 'no-store', credentials: 'same-origin' })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((me) => {
-      if (!me || typeof me !== 'object') return;
+export function identifyCurrentUser({ fetchImpl = globalThis.fetch, fallbackTimeoutMs = 1500 } = {}) {
+  let completed = false;
+  const finish = (me) => {
+    if (completed) return;
+    completed = true;
+    if (fallbackTimer) {
+      clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
+    const prefix = [];
+    if (me && typeof me === 'object') {
       setUserContext(me);
       if (userCtx.user) {
-        umamiQueue.push({
+        prefix.push({
           type: 'identify',
           id: userCtx.user,
           data: {
@@ -385,10 +420,30 @@ function identifyCurrentUser() {
             ingress: userCtx.ingress
           }
         });
-        scheduleUmamiDrain();
       }
-    })
-    .catch(() => {});
+    }
+    prefix.push({ type: 'pageview' });
+    umamiQueue.unshift(...prefix);
+    identifyPending = false;
+    scheduleUmamiDrain();
+  };
+
+  if (typeof fetchImpl !== 'function') {
+    finish(null);
+    return Promise.resolve();
+  }
+
+  identifyPending = true;
+  let fallbackTimer =
+    fallbackTimeoutMs > 0 && typeof setTimeout === 'function'
+      ? setTimeout(() => finish(null), fallbackTimeoutMs)
+      : null;
+
+  return Promise.resolve()
+    .then(() => fetchImpl(ME_URL, { cache: 'no-store', credentials: 'same-origin' }))
+    .then((r) => (r && r.ok ? r.json() : null))
+    .then((me) => finish(me))
+    .catch(() => finish(null));
 }
 
 function maybeLoadReplayRecorder() {

@@ -13,6 +13,8 @@ import {
   classifyReconnect,
   computeReconnectDelayMs,
   isPlaybackStalled,
+  classifyVisibilityResume,
+  isBurstFrameDrop,
   buildPlayerConfig,
   computeBufferAhead,
   formatStatsSummary
@@ -32,6 +34,8 @@ import {
   buildOtlpLogPayload,
   setUserContext,
   getUserContext,
+  identifyCurrentUser,
+  trackEvent,
   tracedFetch,
   withSpan
 } from '../frontend/telemetry.js';
@@ -622,6 +626,7 @@ test('index.html and nginx.conf wire same-origin Umami v3 tracker and /api/me sa
   assert.ok(html.includes('src="/a/script.js"'));
   assert.ok(html.includes(`data-website-id="${UMAMI_WEBSITE_ID}"`));
   assert.ok(html.includes('data-host-url="/a"'));
+  assert.ok(html.includes('data-auto-track="false"'));
   assert.ok(html.includes('data-performance="true"'));
 
   const nginx = fs.readFileSync(new URL('../deployment/nginx.conf', import.meta.url), 'utf8');
@@ -629,4 +634,94 @@ test('index.html and nginx.conf wire same-origin Umami v3 tracker and /api/me sa
   assert.ok(nginx.includes('$safe_remote_user'));
   assert.ok(nginx.includes('$lockdev_ingress'));
   assert.ok(nginx.includes('Cache-Control "no-store"'));
+});
+
+test('visibility resume separates mobile sleep from playback stalls and avoids burst-drop false positives', () => {
+  // 16-minute iOS sleep with no playback progress triggers clean resume_reconnect instead of stall_timeout
+  assert.equal(
+    classifyVisibilityResume({
+      hasPlayed: true,
+      paused: false,
+      hiddenAt: 10000,
+      lastProgressAt: 10500,
+      now: 10000 + 966944
+    }),
+    'resume_reconnect'
+  );
+  // Desktop tab that kept making progress while hidden only resets progress anchor
+  assert.equal(
+    classifyVisibilityResume({
+      hasPlayed: true,
+      paused: false,
+      hiddenAt: 10000,
+      lastProgressAt: 950000,
+      now: 960000
+    }),
+    'reset_progress'
+  );
+  // Short app switch (< 15s) resets progress anchor without tearing down playback
+  assert.equal(
+    classifyVisibilityResume({
+      hasPlayed: true,
+      paused: false,
+      hiddenAt: 10000,
+      lastProgressAt: 10000,
+      now: 18000
+    }),
+    'reset_progress'
+  );
+  assert.equal(classifyVisibilityResume({ hasPlayed: true, paused: true, hiddenAt: 10000, now: 90000 }), 'ignore');
+  assert.equal(classifyVisibilityResume({ hasPlayed: false, paused: false, hiddenAt: 10000, now: 90000 }), 'ignore');
+
+  // Smooth ~1.6% mobile compositor pacing (24 dropped / 1500 frames) is NOT a burst glitch
+  assert.equal(isBurstFrameDrop({ droppedDelta: 24, totalDelta: 1500 }), false);
+  assert.equal(isBurstFrameDrop({ droppedDelta: 19, totalDelta: 100 }), false);
+  // Real decode burst (25 dropped / 180 frames = 13.9%) IS a burst glitch
+  assert.equal(isBurstFrameDrop({ droppedDelta: 25, totalDelta: 180 }), true);
+});
+
+test('identifyCurrentUser identifies viewer before firing initial Umami pageview and queued events', async () => {
+  const calls = [];
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    umami: {
+      identify: async (id, data) => {
+        calls.push(['identify', id, data]);
+      },
+      track: (name, props) => {
+        calls.push(name ? ['track', name, props] : ['pageview']);
+      }
+    }
+  };
+  try {
+    let resolveFetch;
+    const fetchPromise = new Promise((resolve) => {
+      resolveFetch = resolve;
+    });
+    const pending = identifyCurrentUser({
+      fetchImpl: () => fetchPromise,
+      fallbackTimeoutMs: 500
+    });
+    // Event fired before /api/me resolves must wait for identify + pageview
+    trackEvent('stream_start', { channelId: '990001' });
+    assert.equal(calls.length, 0);
+
+    resolveFetch({
+      ok: true,
+      json: async () => ({ user: 'michael', name: 'Michael', groups: 'admins,family', ingress: 'lan' })
+    });
+    await pending;
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(calls.length, 3);
+    assert.equal(calls[0][0], 'identify');
+    assert.equal(calls[0][1], 'michael');
+    assert.equal(calls[1][0], 'pageview');
+    assert.equal(calls[2][0], 'track');
+    assert.equal(calls[2][1], 'stream_start');
+    assert.equal(calls[2][2].ingress, 'lan');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
 });
