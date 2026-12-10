@@ -175,6 +175,35 @@ export function isPlaybackStalled({
   return null;
 }
 
+export function classifyVisibilityResume({
+  hasPlayed = false,
+  paused = false,
+  hiddenAt = 0,
+  lastProgressAt = 0,
+  now = Date.now(),
+  resumeReconnectMs = 15000
+} = {}) {
+  if (!hasPlayed || paused) return 'ignore';
+  const hiddenMs = hiddenAt > 0 ? Math.max(0, now - hiddenAt) : 0;
+  if (hiddenMs >= resumeReconnectMs && (lastProgressAt <= 0 || lastProgressAt <= hiddenAt + 5000)) {
+    return 'resume_reconnect';
+  }
+  return 'reset_progress';
+}
+
+export function isBurstFrameDrop({
+  droppedDelta = 0,
+  totalDelta = 0,
+  minDropped = 20,
+  minDropRatio = 0.05
+} = {}) {
+  const dropped = Number(droppedDelta || 0);
+  const total = Number(totalDelta || 0);
+  if (!Number.isFinite(dropped) || dropped < minDropped) return false;
+  if (!Number.isFinite(total) || total <= 0) return true;
+  return dropped / total >= minDropRatio;
+}
+
 function createEl(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -259,6 +288,8 @@ export function mountLivePlayer(mountEl) {
   let bootstrapped = false;
   let terminalErrorCode = 0;
   let lastProgressAt = 0;
+  let lastHudTickAt = 0;
+  let hiddenAt = 0;
   let lastVideoTime = -1;
   let lastTotalFrames = -1;
   let isStopped = false;
@@ -273,6 +304,7 @@ export function mountLivePlayer(mountEl) {
     droppedFrames: 0,
     lastReportedDropped: 0,
     totalFrames: 0,
+    lastReportedTotalFrames: 0,
     stallCount: 0,
     stallStartedAt: 0,
     lastStallMs: 0,
@@ -291,6 +323,7 @@ export function mountLivePlayer(mountEl) {
     diag.droppedFrames = 0;
     diag.lastReportedDropped = 0;
     diag.totalFrames = 0;
+    diag.lastReportedTotalFrames = 0;
     diag.stallCount = 0;
     diag.stallStartedAt = 0;
     diag.lastStallMs = 0;
@@ -466,6 +499,7 @@ export function mountLivePlayer(mountEl) {
     diag.lastEvent = event;
     const droppedDelta = Math.max(0, diag.droppedFrames - diag.lastReportedDropped);
     diag.lastReportedDropped = diag.droppedFrames;
+    diag.lastReportedTotalFrames = diag.totalFrames;
     const watchSec = diag.startedAt ? Math.round((Date.now() - diag.startedAt) / 100) / 10 : 0;
     const meta = getActiveMatchupMeta();
     const payload = {
@@ -517,17 +551,35 @@ export function mountLivePlayer(mountEl) {
         ttfbMs
       }, { traceId: spanCtx?.traceId || '' });
     } else if (event === 'periodic') {
-      periodicTicks += 1;
-      if (periodicTicks % 2 === 0) {
-        trackEvent('stream_heartbeat', {
-          channelId: activeChannelId,
-          channel: activeChannelName,
-          ...meta,
-          watchSec: Math.round(watchSec),
-          speedKbps: payload.speedKbps,
-          droppedFrames: diag.droppedFrames
-        });
+      if (!extra.burstDrop) {
+        periodicTicks += 1;
+        if (periodicTicks % 2 === 0) {
+          const dropPct =
+            diag.totalFrames > 0 ? Math.round((diag.droppedFrames / diag.totalFrames) * 1000) / 10 : 0;
+          trackEvent('stream_heartbeat', {
+            channelId: activeChannelId,
+            channel: activeChannelName,
+            ...meta,
+            watchSec: Math.round(watchSec),
+            speedKbps: payload.speedKbps,
+            droppedFrames: diag.droppedFrames,
+            dropPct
+          });
+        }
       }
+    } else if (event === 'resume_reconnect') {
+      logBrowserEvent('INFO', 'stream_resume', {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        hiddenMs: extra.hiddenMs || 0
+      });
+      trackEvent('stream_resume', {
+        channelId: activeChannelId,
+        channel: activeChannelName,
+        ...meta,
+        hiddenMs: extra.hiddenMs || 0
+      }, { traceId });
     } else if (event === 'stall' || event === 'stall_reconnect') {
       logBrowserEvent('WARN', `stream_${event}`, {
         channelId: activeChannelId,
@@ -873,11 +925,18 @@ export function mountLivePlayer(mountEl) {
           sendTelemetry('periodic');
         }, 30000);
 
+        lastHudTickAt = Date.now();
         hudTimer = setInterval(() => {
           if (seq !== loadSeq || isStopped) return;
           sampleVideoQuality();
           renderStatsHud();
           const now = Date.now();
+          const timerGapMs = lastHudTickAt > 0 ? now - lastHudTickAt : 0;
+          lastHudTickAt = now;
+          if (timerGapMs > 5000 && diag.hasPlayed) {
+            // OS suspended JS timers (screen lock / sleep); avoid logging sleep duration as a stall
+            lastProgressAt = now;
+          }
           if (
             video.currentTime > lastVideoTime + 0.01 ||
             (lastTotalFrames >= 0 && diag.totalFrames > lastTotalFrames)
@@ -903,8 +962,14 @@ export function mountLivePlayer(mountEl) {
             scheduleReconnect({ reason: stallReason });
             return;
           }
-          if (diag.hasPlayed && (diag.droppedFrames - diag.lastReportedDropped) >= 20) {
-            sendTelemetry('periodic');
+          if (
+            diag.hasPlayed &&
+            isBurstFrameDrop({
+              droppedDelta: diag.droppedFrames - diag.lastReportedDropped,
+              totalDelta: diag.totalFrames - diag.lastReportedTotalFrames
+            })
+          ) {
+            sendTelemetry('periodic', { burstDrop: true });
           }
         }, 1000);
 
@@ -1048,13 +1113,40 @@ export function mountLivePlayer(mountEl) {
   };
 
   const handleVisibilityChange = () => {
-    if (isStopped || (typeof document !== 'undefined' && document.hidden)) return;
+    if (isStopped) return;
+    const now = Date.now();
+    if (typeof document !== 'undefined' && document.hidden) {
+      hiddenAt = now;
+      return;
+    }
+    const prevHiddenAt = hiddenAt;
+    hiddenAt = 0;
+    lastHudTickAt = now;
     if (waitingForReconnect) {
       reconnectAttempts = 0;
       startStream(activeChannelId, { delayMs: 400, isAutoReconnect: true });
       return;
     }
     if (mpegtsPlayer && !video.paused) {
+      const action = classifyVisibilityResume({
+        hasPlayed: diag.hasPlayed,
+        paused: video.paused,
+        hiddenAt: prevHiddenAt,
+        lastProgressAt,
+        now
+      });
+      if (action === 'resume_reconnect') {
+        const hiddenMs = prevHiddenAt > 0 ? Math.max(0, now - prevHiddenAt) : 0;
+        lastProgressAt = now;
+        sendTelemetry('resume_reconnect', { hiddenMs });
+        reconnectAttempts = 0;
+        startStream(activeChannelId, { delayMs: 250, isAutoReconnect: true });
+        return;
+      }
+      if (action === 'reset_progress') {
+        lastProgressAt = now;
+        return;
+      }
       const stallReason = isPlaybackStalled({
         hasPlayed: diag.hasPlayed,
         paused: video.paused,
@@ -1062,12 +1154,12 @@ export function mountLivePlayer(mountEl) {
         hidden: false,
         startedAt: diag.startedAt,
         lastProgressAt,
-        now: Date.now()
+        now
       });
       if (stallReason) {
         sendTelemetry('stall_reconnect', {
           errorType: stallReason,
-          stallMs: Date.now() - (lastProgressAt || diag.startedAt)
+          stallMs: now - (lastProgressAt || diag.startedAt)
         });
         scheduleReconnect({ reason: stallReason });
       }
