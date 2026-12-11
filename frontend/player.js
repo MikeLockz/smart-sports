@@ -8,6 +8,8 @@ import {
 
 export const SMART_SPORTS_CHANNEL_ID = '990001';
 export const MAX_RECONNECT_ATTEMPTS = 24;
+export const PLAYBACK_MODE_STORAGE_KEY = 'smart_sports_playback_mode';
+export const DEFAULT_PLAYBACK_MODE = 'direct';
 
 const PREFERRED_FALLBACK_NAMES = [
   'ESPN',
@@ -24,19 +26,38 @@ const PREFERRED_FALLBACK_NAMES = [
   'ABC 7 Denver'
 ];
 
-export function buildStreamUrl(channelId) {
+export function normalizePlaybackMode(mode) {
+  return String(mode || '').trim().toLowerCase() === 'seamless' ? 'seamless' : 'direct';
+}
+
+export function buildStreamUrl(channelId, { playbackMode = 'seamless' } = {}) {
   const id = String(channelId ?? '').trim();
   if (!/^\d{1,12}$/.test(id)) return null;
+  if (id === SMART_SPORTS_CHANNEL_ID && playbackMode === 'direct') {
+    return `/live/lockdev/managed/${id}-direct.ts`;
+  }
   return `/live/lockdev/managed/${id}.ts`;
 }
 
-export function resolveStreamUrl(channelId, baseOrigin = globalThis.location?.origin) {
-  const path = buildStreamUrl(channelId);
+export function resolveStreamUrl(channelId, baseOrigin = globalThis.location?.origin, opts = {}) {
+  const path = buildStreamUrl(channelId, opts);
   if (!path) return null;
   if (baseOrigin && /^https?:\/\//i.test(baseOrigin)) {
     return `${baseOrigin.replace(/\/+$/, '')}${path}`;
   }
   return path;
+}
+
+export function shouldFallbackToSeamless({
+  playbackMode = 'direct',
+  channelId = SMART_SPORTS_CHANNEL_ID,
+  errorType = '',
+  errorDetail = ''
+} = {}) {
+  if (playbackMode !== 'direct' || String(channelId) !== SMART_SPORTS_CHANNEL_ID) return false;
+  const t = String(errorType || '');
+  const d = String(errorDetail || '');
+  return t === 'MediaError' || /codec|mse|unsupported|media_mse_error|format/i.test(`${t} ${d}`);
 }
 
 export function pickInitialChannel({ sportsState, channels = [] } = {}) {
@@ -222,14 +243,14 @@ export function buildPlayerConfig({ workerSupported = typeof Worker === 'functio
   return {
     enableWorker: Boolean(workerSupported),
     enableStashBuffer: true,
-    stashInitialSize: 384 * 1024,
+    stashInitialSize: 1024 * 1024,
     lazyLoad: false,
     autoCleanupSourceBuffer: true,
     autoCleanupMaxBackwardDuration: 30,
     autoCleanupMinBackwardDuration: 15,
     liveBufferLatencyChasing: true,
     liveBufferLatencyChasingOnPaused: false,
-    liveBufferLatencyMaxLatency: 6.0,
+    liveBufferLatencyMaxLatency: 7.0,
     liveBufferLatencyMinRemain: 2.0,
     liveSync: false
   };
@@ -293,6 +314,13 @@ export function mountLivePlayer(mountEl) {
   let isStopped = false;
   let loadSeq = 0;
   let statsVisible = false;
+  let preferredPlaybackMode = DEFAULT_PLAYBACK_MODE;
+  let sessionFallbackSeamless = false;
+  try {
+    const savedMode = globalThis.localStorage?.getItem(PLAYBACK_MODE_STORAGE_KEY);
+    if (savedMode) preferredPlaybackMode = normalizePlaybackMode(savedMode);
+  } catch {}
+  const effectivePlaybackMode = () => (sessionFallbackSeamless ? 'seamless' : preferredPlaybackMode);
 
   const diag = {
     startedAt: 0,
@@ -369,6 +397,13 @@ export function mountLivePlayer(mountEl) {
     text: '↻ Reconnect'
   });
 
+  const modeBtn = createEl('button', {
+    type: 'button',
+    className: 'btn btn-sm live-mode-btn',
+    title: 'Toggle Direct (original 4K/HD passthrough) vs Seamless (1080p60 continuous switcher)',
+    text: '⚡ Direct'
+  });
+
   const statsBtn = createEl('button', {
     type: 'button',
     className: 'btn btn-sm live-stats-btn',
@@ -411,7 +446,7 @@ export function mountLivePlayer(mountEl) {
     'div',
     { className: 'live-control-bar' },
     createEl('div', { className: 'live-control-group live-control-status' }, statusChip, channelLabel, channelSelect),
-    createEl('div', { className: 'live-control-group live-control-playback' }, unmuteBtn, stopPlayBtn, retryBtn, statsBtn)
+    createEl('div', { className: 'live-control-group live-control-playback' }, unmuteBtn, stopPlayBtn, retryBtn, modeBtn, statsBtn)
   );
 
   const wrapper = createEl(
@@ -466,6 +501,16 @@ export function mountLivePlayer(mountEl) {
     stopPlayBtn.textContent = isStopped ? '▶ Watch Live' : '■ Stop';
   }
 
+  function syncModeUi() {
+    const isSs = activeChannelId === SMART_SPORTS_CHANNEL_ID;
+    modeBtn.hidden = !isSs;
+    if (!isSs) return;
+    const mode = effectivePlaybackMode();
+    modeBtn.textContent = mode === 'direct' ? '⚡ Direct' : (sessionFallbackSeamless ? 'Seamless (Auto)' : 'Seamless');
+    modeBtn.setAttribute('aria-pressed', mode === 'direct' ? 'true' : 'false');
+    wrapper.dataset.playbackMode = mode;
+  }
+
   function sampleVideoQuality() {
     diag.bufferSec = computeBufferAhead(video.buffered, video.currentTime);
     if (typeof video.getVideoPlaybackQuality === 'function') {
@@ -486,6 +531,7 @@ export function mountLivePlayer(mountEl) {
     const s = formatStatsSummary(diag);
     statsHud.replaceChildren(
       createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Channel' }), createEl('strong', { text: `${activeChannelName} (#${activeChannelId})` })),
+      createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Mode' }), createEl('strong', { text: activeChannelId === SMART_SPORTS_CHANNEL_ID ? (effectivePlaybackMode() === 'direct' ? 'Direct (Original)' : 'Seamless (1080p)') : 'Direct' })),
       createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Bitrate' }), createEl('strong', { text: s.bitrate })),
       createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Buffer' }), createEl('strong', { text: s.buffer })),
       createEl('div', { className: 'live-stats-row' }, createEl('span', { text: 'Dropped' }), createEl('strong', { text: s.frames })),
@@ -823,8 +869,9 @@ export function mountLivePlayer(mountEl) {
     return found ? String(found.name) : `Channel ${id}`;
   }
 
-  function startStream(channelId, { delayMs = 0, isAutoReconnect = false } = {}) {
-    const url = resolveStreamUrl(channelId);
+  function startStream(channelId, { delayMs = 0, isAutoReconnect = false, switchingTo = '' } = {}) {
+    const mode = effectivePlaybackMode();
+    const url = resolveStreamUrl(channelId, globalThis.location?.origin, { playbackMode: mode });
     if (!url) return;
 
     const seq = ++loadSeq;
@@ -845,6 +892,7 @@ export function mountLivePlayer(mountEl) {
       channelSelect.value = activeChannelId;
     }
     syncStopPlayUi();
+    syncModeUi();
     clearReconnectTimers();
     destroyEngine();
 
@@ -875,8 +923,12 @@ export function mountLivePlayer(mountEl) {
       return;
     }
 
-    setStatus('loading', `Tuning ${activeChannelName}…`);
-    showOverlay(`Tuning ${activeChannelName}…`, 'Connecting via LockDev live TV pipeline');
+    const modeLabel = activeChannelId === SMART_SPORTS_CHANNEL_ID
+      ? (mode === 'direct' ? 'Direct original-quality passthrough' : 'Seamless 1080p60 continuous pipeline')
+      : 'LockDev live TV pipeline';
+    const titleLabel = switchingTo ? `Switching to ${switchingTo}…` : `Tuning ${activeChannelName}…`;
+    setStatus('loading', titleLabel);
+    showOverlay(titleLabel, modeLabel);
 
     const launch = () => {
       if (seq !== loadSeq || isStopped) return;
@@ -934,11 +986,30 @@ export function mountLivePlayer(mountEl) {
         mpegtsPlayer.on(mpegts.Events.ERROR, (errorType, errorDetail, errorInfo) => {
           if (seq !== loadSeq || isStopped) return;
           const statusCode = errorInfo?.code || errorDetail?.code || 0;
+          const errTypeStr = String(errorType || 'Error').slice(0, 48);
+          const errDetailStr = String(typeof errorDetail === 'string' ? errorDetail : (errorInfo?.msg || 'unknown')).slice(0, 64);
           sendTelemetry('error', {
             statusCode,
-            errorType: String(errorType || 'Error').slice(0, 48),
-            errorDetail: String(typeof errorDetail === 'string' ? errorDetail : (errorInfo?.msg || 'unknown')).slice(0, 64)
+            errorType: errTypeStr,
+            errorDetail: errDetailStr
           });
+          if (
+            !sessionFallbackSeamless &&
+            shouldFallbackToSeamless({
+              playbackMode: effectivePlaybackMode(),
+              channelId: activeChannelId,
+              errorType: errTypeStr,
+              errorDetail: errDetailStr
+            })
+          ) {
+            sessionFallbackSeamless = true;
+            syncModeUi();
+            sendTelemetry('direct_fallback', { errorType: errTypeStr, errorDetail: errDetailStr });
+            setStatus('loading', 'Codec unsupported in browser · switching to Seamless 1080p…');
+            showOverlay('Switching to Seamless 1080p…', 'Browser cannot decode this direct codec natively');
+            startStream(activeChannelId, { delayMs: 400, isAutoReconnect: true });
+            return;
+          }
           scheduleReconnect({ reason: 'error', statusCode, errorType });
         });
 
@@ -1083,6 +1154,19 @@ export function mountLivePlayer(mountEl) {
   });
 
   video.addEventListener('volumechange', syncAudioUi);
+
+  modeBtn.addEventListener('click', () => {
+    const nextMode = effectivePlaybackMode() === 'direct' ? 'seamless' : 'direct';
+    preferredPlaybackMode = nextMode;
+    sessionFallbackSeamless = false;
+    try {
+      globalThis.localStorage?.setItem(PLAYBACK_MODE_STORAGE_KEY, nextMode);
+    } catch {}
+    syncModeUi();
+    if (!isStopped && activeChannelId === SMART_SPORTS_CHANNEL_ID) {
+      startStream(activeChannelId, { delayMs: 250 });
+    }
+  });
 
   statsBtn.addEventListener('click', () => {
     statsVisible = !statsVisible;
@@ -1263,7 +1347,9 @@ export function mountLivePlayer(mountEl) {
           { showRetry: false }
         );
       } else {
-        startStream(SMART_SPORTS_CHANNEL_ID, { delayMs: 1200 });
+        sessionFallbackSeamless = false;
+        const nextLabel = nextState.activeGame?.shortName || nextState.targetChannelName || 'next game';
+        startStream(SMART_SPORTS_CHANNEL_ID, { delayMs: 1200, switchingTo: nextLabel });
       }
       return;
     }
@@ -1293,6 +1379,7 @@ export function mountLivePlayer(mountEl) {
 
   syncAudioUi();
   syncStopPlayUi();
+  syncModeUi();
   bootstrap();
 
   return {

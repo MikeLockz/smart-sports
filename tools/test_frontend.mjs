@@ -8,6 +8,8 @@ import {
   MAX_RECONNECT_ATTEMPTS,
   buildStreamUrl,
   resolveStreamUrl,
+  normalizePlaybackMode,
+  shouldFallbackToSeamless,
   pickInitialChannel,
   describeStreamError,
   classifyReconnect,
@@ -213,12 +215,25 @@ test('production frontend excludes test and placebo UI elements', () => {
 
 test('player URL builder validates numeric channel IDs only', () => {
   assert.equal(buildStreamUrl('990001'), '/live/lockdev/managed/990001.ts');
+  assert.equal(buildStreamUrl('990001', { playbackMode: 'direct' }), '/live/lockdev/managed/990001-direct.ts');
+  assert.equal(buildStreamUrl('990001', { playbackMode: 'seamless' }), '/live/lockdev/managed/990001.ts');
+  assert.equal(buildStreamUrl(18, { playbackMode: 'direct' }), '/live/lockdev/managed/18.ts');
   assert.equal(buildStreamUrl(18), '/live/lockdev/managed/18.ts');
   assert.equal(resolveStreamUrl('990001', 'https://sports.lockdev.com'), 'https://sports.lockdev.com/live/lockdev/managed/990001.ts');
+  assert.equal(resolveStreamUrl('990001', 'https://sports.lockdev.com', { playbackMode: 'direct' }), 'https://sports.lockdev.com/live/lockdev/managed/990001-direct.ts');
   assert.equal(resolveStreamUrl('990001', 'https://sports.lockdev.com/'), 'https://sports.lockdev.com/live/lockdev/managed/990001.ts');
   assert.equal(resolveStreamUrl('990001', null), '/live/lockdev/managed/990001.ts');
   assert.equal(buildStreamUrl('../etc/passwd'), null);
   assert.equal(buildStreamUrl(''), null);
+
+  assert.equal(normalizePlaybackMode('direct'), 'direct');
+  assert.equal(normalizePlaybackMode('seamless'), 'seamless');
+  assert.equal(normalizePlaybackMode('unknown'), 'direct');
+
+  assert.equal(shouldFallbackToSeamless({ playbackMode: 'direct', channelId: '990001', errorType: 'MediaError', errorDetail: 'CodecUnsupported' }), true);
+  assert.equal(shouldFallbackToSeamless({ playbackMode: 'direct', channelId: '990001', errorType: 'NetworkError', errorDetail: 'UnrecoverableEarlyEof' }), false);
+  assert.equal(shouldFallbackToSeamless({ playbackMode: 'seamless', channelId: '990001', errorType: 'MediaError', errorDetail: 'CodecUnsupported' }), false);
+  assert.equal(shouldFallbackToSeamless({ playbackMode: 'direct', channelId: '18', errorType: 'MediaError', errorDetail: 'CodecUnsupported' }), false);
 });
 
 test('player picks Smart Sports when live and falls back to a live sports channel when off-air', () => {
@@ -306,7 +321,7 @@ test('player config enables worker/stash jitter buffer and relaxes live latency 
   const cfg = buildPlayerConfig({ workerSupported: true });
   assert.equal(cfg.enableWorker, true);
   assert.equal(cfg.enableStashBuffer, true);
-  assert.ok(cfg.stashInitialSize >= 256 * 1024);
+  assert.ok(cfg.stashInitialSize >= 1024 * 1024);
   assert.equal(cfg.autoCleanupSourceBuffer, true);
   assert.ok(cfg.liveBufferLatencyMaxLatency >= 5.0);
   assert.ok(cfg.liveBufferLatencyMinRemain >= 1.5);
