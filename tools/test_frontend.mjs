@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { SPORTS, isTier2Sport } from '../frontend/sports-meta.js';
-import { calcTotal, evaluateDirector, filterUniverse, countLiveBySport, countGamesBySport } from '../frontend/director.js';
+import { calcTotal, evaluateDirector, filterUniverse, countLiveBySport, countGamesBySport, getQuickFlipGames } from '../frontend/director.js';
 import {
   SMART_SPORTS_CHANNEL_ID,
   MAX_RECONNECT_ATTEMPTS,
@@ -23,7 +23,9 @@ import {
   normalizeDirectorState,
   createLiveSportsClient,
   formatCountdown,
-  formatRelativeAgo
+  formatRelativeAgo,
+  getDayBucket,
+  formatDayGroupHeader
 } from '../frontend/live-client.js';
 import {
   UMAMI_WEBSITE_ID,
@@ -185,9 +187,9 @@ test('universe filters by my teams, sport, stream tier, and search query', () =>
   assert.equal(search.length, 1);
   assert.equal(search[0].id, 'f1-abu-dhabi');
 
-  assert.equal(SPORTS.length, 28);
+  assert.equal(SPORTS.length, 29);
   assert.equal(SPORTS.filter((s) => s.tier === 'prime').length, 8);
-  assert.equal(SPORTS.filter((s) => s.tier === 'tier2').length, 18);
+  assert.equal(SPORTS.filter((s) => s.tier === 'tier2').length, 19);
   assert.equal(countLiveBySport(FIXTURE_GAMES, 'all'), 3);
   assert.equal(countGamesBySport(FIXTURE_GAMES, 'all'), 4);
   assert.equal(countGamesBySport(FIXTURE_GAMES, 'cfb'), 1);
@@ -788,4 +790,122 @@ test('minimal style variant wires toggle button, monochrome tokens, and hides no
   assert.match(css, /\.filtered-footer/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(css, /forced-colors:\s*active/);
+});
+
+test('day filters, soonest sorting, quick-flip ticker, and split schedule SSE merge', async () => {
+  const nowMs = Date.parse('2026-12-10T20:00:00Z');
+  const games = [
+    {
+      ...FIXTURE_GAMES[0],
+      id: 'live-1',
+      state: 'in',
+      total: 190,
+      breakdown: { ...FIXTURE_GAMES[0].breakdown, crunch: 30 }
+    },
+    {
+      ...FIXTURE_GAMES[1],
+      id: 'up-today',
+      state: 'upcoming',
+      startTime: '2026-12-10T23:00:00Z',
+      total: 120
+    },
+    {
+      ...FIXTURE_GAMES[2],
+      id: 'up-tomorrow',
+      state: 'upcoming',
+      startTime: '2026-12-11T22:00:00Z',
+      total: 360
+    },
+    {
+      ...FIXTURE_GAMES[3],
+      id: 'up-week',
+      state: 'upcoming',
+      startTime: '2026-12-13T18:00:00Z',
+      total: 400
+    }
+  ];
+
+  assert.equal(getDayBucket('2026-12-10T23:00:00Z', nowMs), 'today');
+  assert.equal(getDayBucket('2026-12-11T22:00:00Z', nowMs), 'tomorrow');
+  assert.equal(getDayBucket('2026-12-13T18:00:00Z', nowMs), 'week');
+  assert.match(formatDayGroupHeader('2026-12-10T23:00:00Z', nowMs), /^Today · /);
+  assert.match(formatDayGroupHeader('2026-12-11T22:00:00Z', nowMs), /^Tomorrow · /);
+
+  const liveOnly = filterUniverse(games, baseState({ dayFilter: 'live' }), nowMs);
+  assert.deepEqual(liveOnly.map((g) => g.id), ['live-1']);
+
+  const tomorrowOnly = filterUniverse(games, baseState({ dayFilter: 'tomorrow' }), nowMs);
+  assert.deepEqual(tomorrowOnly.map((g) => g.id), ['up-tomorrow']);
+
+  const weekSoonest = filterUniverse(games, baseState({ dayFilter: 'week', sortBy: 'soonest' }), nowMs);
+  assert.deepEqual(weekSoonest.map((g) => g.id), ['up-today', 'up-tomorrow', 'up-week']);
+
+  const quick = getQuickFlipGames(games, baseState(), 4);
+  assert.equal(quick.length, 1);
+  assert.equal(quick[0].isCrunch, true);
+
+  let sseInstance = null;
+  class MockEventSource {
+    constructor(url) {
+      this.url = url;
+      this.listeners = {};
+      sseInstance = this;
+    }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    close() {}
+  }
+  const seenStates = [];
+  const fetchedUrls = [];
+  const client = createLiveSportsClient({
+    EventSourceImpl: MockEventSource,
+    fetchImpl: async (url) => {
+      fetchedUrls.push(url);
+      if (url.includes('view=schedule')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map([['etag', '"s2"']]),
+          json: async () => ({
+            revision: 5,
+            scheduleRevision: 2,
+            upcomingGames: [{ gameId: 'nfl:sun', sport: 'nfl', state: 'upcoming', startTime: '2026-12-13T18:00:00Z' }]
+          })
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map([['etag', '"r4-1:19"']]),
+        json: async () => ({
+          revision: 4,
+          scheduleRevision: 1,
+          switchToken: '1:19',
+          status: 'live',
+          topGames: [],
+          upcomingGames: []
+        })
+      };
+    },
+    onState: (raw) => seenStates.push(raw)
+  });
+  client.start();
+  await new Promise((r) => setTimeout(r, 15));
+  sseInstance.listeners.state({
+    data: JSON.stringify({
+      revision: 5,
+      scheduleRevision: 2,
+      switchToken: '1:19',
+      status: 'live',
+      topGames: [],
+      upcomingGames: [],
+      upcomingPartial: true
+    })
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  client.stop();
+
+  assert.ok(fetchedUrls.some((u) => u.includes('view=schedule')));
+  const latest = seenStates[seenStates.length - 1];
+  assert.equal(latest.upcomingGames.length, 1);
+  assert.equal(latest.upcomingGames[0].gameId, 'nfl:sun');
 });

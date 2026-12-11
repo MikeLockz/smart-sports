@@ -39,6 +39,28 @@ export function formatRelativeAgo(isoTime, nowMs = Date.now()) {
   return `${days}d ago`;
 }
 
+export function getDayBucket(isoTime, nowMs = Date.now()) {
+  if (!isoTime) return 'week';
+  const dt = new Date(isoTime);
+  if (Number.isNaN(dt.getTime())) return 'week';
+  const now = new Date(nowMs);
+  if (dt.toDateString() === now.toDateString()) return 'today';
+  const tomorrow = new Date(nowMs + 86400000);
+  if (dt.toDateString() === tomorrow.toDateString()) return 'tomorrow';
+  return 'week';
+}
+
+export function formatDayGroupHeader(isoTime, nowMs = Date.now()) {
+  if (!isoTime) return 'Upcoming';
+  const dt = new Date(isoTime);
+  if (Number.isNaN(dt.getTime())) return 'Upcoming';
+  const dayStr = dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const bucket = getDayBucket(isoTime, nowMs);
+  if (bucket === 'today') return `Today · ${dayStr}`;
+  if (bucket === 'tomorrow') return `Tomorrow · ${dayStr}`;
+  return dayStr;
+}
+
 export function formatUpcomingStart(isoTime, nowMs = Date.now()) {
   if (!isoTime) return 'UPCOMING';
   const dt = new Date(isoTime);
@@ -293,6 +315,7 @@ export function normalizeDirectorState(raw, nowMs = Date.now()) {
 export function createLiveSportsClient({
   eventsUrl = '/api/sports/events',
   stateUrl = '/api/sports/state',
+  scheduleUrl = '/api/sports/state?view=schedule',
   controlUrl = '/api/sports/control',
   pollIntervalMs = 10000,
   hiddenPollIntervalMs = 30000,
@@ -312,11 +335,73 @@ export function createLiveSportsClient({
   let lastEtag = '';
   let lastRev = -1;
   let lastToken = '';
+  let lastRawPayload = null;
+  let cachedScheduleUpcoming = [];
+  let lastScheduleRev = -1;
+  let lastScheduleEtag = '';
+  let scheduleInFlight = false;
 
   function setTransport(next, detail = '') {
     if (transport === next && !detail) return;
     transport = next;
     onConnectionChange({ transport: next, detail });
+  }
+
+  function mergeSchedule(raw) {
+    if (!raw || typeof raw !== 'object') return raw;
+    if (!raw.upcomingPartial || cachedScheduleUpcoming.length === 0) return raw;
+    const seen = new Set();
+    const mergedUpcoming = [];
+    for (const list of [raw.upcomingGames || [], cachedScheduleUpcoming]) {
+      for (const item of list) {
+        const gid = String(item?.gameId || item?.id || '');
+        if (gid && !seen.has(gid)) {
+          seen.add(gid);
+          mergedUpcoming.push(item);
+        }
+      }
+    }
+    return {
+      ...raw,
+      upcomingGames: mergedUpcoming,
+      upcomingPartial: false,
+      upcomingCount: mergedUpcoming.length
+    };
+  }
+
+  async function fetchScheduleIfNeeded(targetRev) {
+    if (stopped || scheduleInFlight || typeof fetchImpl !== 'function' || !scheduleUrl) return;
+    if (cachedScheduleUpcoming.length > 0 && typeof targetRev === 'number' && targetRev > 0 && targetRev === lastScheduleRev) {
+      return;
+    }
+    scheduleInFlight = true;
+    try {
+      const headers = lastScheduleEtag ? { 'If-None-Match': lastScheduleEtag } : {};
+      const res = await fetchImpl(scheduleUrl, { cache: 'no-store', headers });
+      if (res.status === 304) {
+        if (typeof targetRev === 'number' && targetRev > 0) lastScheduleRev = targetRev;
+        return;
+      }
+      if (!res.ok) return;
+      const etag = res.headers?.get?.('etag') || res.headers?.get?.('ETag') || '';
+      if (etag) lastScheduleEtag = etag;
+      const sched = await res.json();
+      if (sched && Array.isArray(sched.upcomingGames)) {
+        cachedScheduleUpcoming = sched.upcomingGames;
+        if (typeof sched.scheduleRevision === 'number') {
+          lastScheduleRev = sched.scheduleRevision;
+        } else if (typeof targetRev === 'number' && targetRev > 0) {
+          lastScheduleRev = targetRev;
+        }
+        if (lastRawPayload && !stopped) {
+          onState(mergeSchedule(lastRawPayload));
+        }
+      }
+    } catch (_) {
+      // Keep existing cached schedule if background refresh fails transiently
+    } finally {
+      scheduleInFlight = false;
+    }
   }
 
   function deliverRaw(raw) {
@@ -327,7 +412,16 @@ export function createLiveSportsClient({
     if (rev >= 0 && lastRev >= 0 && rev < lastRev) return;
     if (rev >= 0) lastRev = rev;
     lastToken = token;
-    onState(raw);
+    lastRawPayload = raw;
+
+    const srev = typeof raw.scheduleRevision === 'number' ? raw.scheduleRevision : -1;
+    if (!raw.upcomingPartial && Array.isArray(raw.upcomingGames)) {
+      cachedScheduleUpcoming = raw.upcomingGames;
+      if (srev >= 0) lastScheduleRev = srev;
+    } else if (raw.upcomingPartial && (cachedScheduleUpcoming.length === 0 || (srev > 0 && srev !== lastScheduleRev))) {
+      fetchScheduleIfNeeded(srev);
+    }
+    onState(mergeSchedule(raw));
   }
 
   function closeSse() {
