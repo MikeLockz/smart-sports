@@ -22,8 +22,12 @@ export const SPORTS = [
   { id: 'csoft',      name: 'Softball',   short: 'CSOFT', tier: 'tier2', color: 'var(--warning)' },
   { id: 'altfb',      name: 'CFL / UFL',  short: 'CFL',   tier: 'tier2', color: 'var(--chart-1)' },
   { id: 'lax',        name: 'Lacrosse',   short: 'LAX',   tier: 'tier2', color: 'var(--chart-5)' },
-  { id: 'chockey',    name: 'NCAA/PWHL',  short: 'CHKY',  tier: 'tier2', color: 'var(--chart-5)' },
-  { id: 'vball',      name: 'Volleyball', short: 'VBALL', tier: 'tier2', color: 'var(--accent)' }
+  { id: 'chockey',    name: 'NCAA/PWHL',    short: 'CHKY',  tier: 'tier2', color: 'var(--chart-5)' },
+  { id: 'vball',      name: 'Volleyball',   short: 'VBALL', tier: 'tier2', color: 'var(--accent)' },
+  { id: 'gleague',    name: 'G League',     short: 'GLG',   tier: 'tier2', color: 'var(--chart-2)' },
+  { id: 'milb',       name: 'MiLB',         short: 'MiLB',  tier: 'tier2', color: 'var(--chart-6)' },
+  { id: 'fhockey',    name: 'Field Hockey', short: 'FHKY',  tier: 'tier2', color: 'var(--success)' },
+  { id: 'wpolo',      name: 'Water Polo',   short: 'WPOLO', tier: 'tier2', color: 'var(--chart-5)' }
 ];
 
 export function isTier2Sport(id) {
