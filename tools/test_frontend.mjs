@@ -47,6 +47,11 @@ import {
   resolveInitialStyle,
   buildStyleUrl
 } from '../frontend/style-variant.js';
+import {
+  buildDebugConfigModel,
+  filterDebugModel,
+  formatRulesJson
+} from '../frontend/debug.js';
 
 const FIXTURE_GAMES = [
   {
@@ -908,4 +913,62 @@ test('day filters, soonest sorting, quick-flip ticker, and split schedule SSE me
   const latest = seenStates[seenStates.length - 1];
   assert.equal(latest.upcomingGames.length, 1);
   assert.equal(latest.upcomingGames[0].gameId, 'nfl:sun');
+});
+
+test('/debug config model normalizes Tier 1, Tier 2, favorite teams, conference nudges, and filters', () => {
+  const payload = {
+    rulesUpdatedAt: '2026-12-10T18:00:00Z',
+    status: 'live',
+    tier2Active: false,
+    tier2HiddenCount: 6,
+    channelsKnown: 159,
+    rawStreamsKnown: 420,
+    rules: {
+      poll_interval_seconds: 30,
+      hysteresis_margin: 12,
+      pregame_penalty: 20,
+      sport_tiers: { prime: ['nfl', 'nba'], tier2: ['soccer', 'rugby'] },
+      sport_base_scores: { nfl: 100, nba: 80, soccer: 15, rugby: 15 },
+      pregame_buffer_minutes: { nfl: 15, nba: 10, soccer: 10, rugby: 10 },
+      halftime_return_minutes: { nfl: 11, nba: 13, soccer: 14, rugby: 11 },
+      favorite_teams: [
+        { label: 'Colorado Rockies', sport: 'mlb', abbreviations: ['COL'], names: ['Rockies'], bonus: 120, waive_blowout_penalty: true, preferred_channels: ['Colorado Rockies'] },
+        { label: 'Denver Broncos', sport: 'nfl', abbreviations: ['DEN'], names: ['Denver Broncos'], bonus: 250, waive_blowout_penalty: true, preferred_channels: ['CBS 4 Denver'] }
+      ],
+      conference_nudges: {
+        nfl: { bonus: 10, abbreviations: ['KC', 'BUF'] },
+        cfb: { bonus: 8, abbreviations: ['OSU', 'MICH'] }
+      }
+    },
+    engineDefaults: {
+      closeScale: { nfl: 14, soccer: 2 },
+      blowoutMargin: { nfl: 21, soccer: 3 },
+      tier2BigSoccerClubs: ['arsenal', 'liverpool'],
+      tier2MajorCricketTeams: ['india', 'australia'],
+      primeFeedCount: 8,
+      tier2FeedCount: 70
+    }
+  };
+
+  const model = buildDebugConfigModel(payload);
+  assert.ok(model);
+  assert.deepEqual(model.tier1Sports.map((s) => s.id), ['nfl', 'nba']);
+  assert.deepEqual(model.tier2Sports.map((s) => s.id), ['soccer', 'rugby']);
+  assert.equal(model.tier1Sports[0].baseScore, 100);
+  assert.equal(model.tier1Sports[0].closeScale, 14);
+  assert.equal(model.favoriteTeams[0].label, 'Denver Broncos');
+  assert.equal(model.favoriteTeams[1].label, 'Colorado Rockies');
+  assert.equal(model.conferenceNudges[0].sport, 'nfl');
+  assert.match(formatRulesJson(payload.rules), /"Denver Broncos"/);
+
+  const filtered = filterDebugModel(model, 'broncos');
+  assert.equal(filtered.favoriteTeams.length, 1);
+  assert.equal(filtered.favoriteTeams[0].label, 'Denver Broncos');
+  assert.equal(filtered.tier1Sports.length, 0);
+
+  const debugHtml = fs.readFileSync(new URL('../frontend/debug.html', import.meta.url), 'utf8');
+  const nginxConf = fs.readFileSync(new URL('../deployment/nginx.conf', import.meta.url), 'utf8');
+  assert.match(debugHtml, /\/debug\.js/);
+  assert.match(nginxConf, /location = \/debug \{/);
+  assert.match(nginxConf, /\/api\/sports\/state\$is_args\$args/);
 });

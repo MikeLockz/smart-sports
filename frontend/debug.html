@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Config Debug · Smart Sports · LockDev</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-group">
+        <a href="/" class="debug-brand-link" aria-label="Back to Smart Sports live view">
+          <span class="brand-mark" aria-hidden="true">SS</span>
+          <span class="brand-title">Smart Sports</span>
+        </a>
+        <span class="pill pill-primary">/debug</span>
+        <span id="debug-tier-pill" class="pill pill-muted">Loading config…</span>
+      </div>
+
+      <div class="toolbar-actions">
+        <a href="/" class="btn btn-surface">← Live View</a>
+        <button id="btn-reload-config" type="button" class="btn btn-surface">↻ Reload</button>
+        <button id="btn-theme" type="button" class="btn btn-surface" aria-label="Toggle light or dark theme">Light</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="debug-root" class="container main-stack"></main>
+
+  <script type="module" src="/debug.js"></script>
+</body>
+</html>
