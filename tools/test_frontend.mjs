@@ -185,9 +185,9 @@ test('universe filters by my teams, sport, stream tier, and search query', () =>
   assert.equal(search.length, 1);
   assert.equal(search[0].id, 'f1-abu-dhabi');
 
-  assert.equal(SPORTS.length, 24);
+  assert.equal(SPORTS.length, 28);
   assert.equal(SPORTS.filter((s) => s.tier === 'prime').length, 8);
-  assert.equal(SPORTS.filter((s) => s.tier === 'tier2').length, 14);
+  assert.equal(SPORTS.filter((s) => s.tier === 'tier2').length, 18);
   assert.equal(countLiveBySport(FIXTURE_GAMES, 'all'), 3);
   assert.equal(countGamesBySport(FIXTURE_GAMES, 'all'), 4);
   assert.equal(countGamesBySport(FIXTURE_GAMES, 'cfb'), 1);
