@@ -61,7 +61,7 @@ export function evaluateDirector(games, state) {
   return { status, active, pausedPrimary, ranked, runnerUp };
 }
 
-export function filterUniverse(games, state) {
+export function filterUniverse(games, state, nowMs = Date.now()) {
   const rankedMap = new Map(getRankedLiveGames(games, state).map((g) => [g.id, g]));
   let list = games.map((g) => rankedMap.get(g.id) || {
     ...g,
@@ -70,12 +70,32 @@ export function filterUniverse(games, state) {
     isPinned: Boolean(g.isPinned || state.pinnedGameId === g.id)
   });
 
+  const dayFilter = state.dayFilter || 'all';
+  const todayStr = new Date(nowMs).toDateString();
+  const tomorrowStr = new Date(nowMs + 86400000).toDateString();
+
   const q = (state.search || '').trim().toLowerCase();
   list = list.filter((g) => {
     if (state.sportFilter === 'my' && !g.isFavorite) return false;
     if (state.sportFilter !== 'all' && state.sportFilter !== 'my' && g.sport !== state.sportFilter) return false;
     if (state.streamFilter === 'curated' && !g.streams.some((s) => s.tier === 'curated')) return false;
     if (state.streamFilter === 'raw' && !g.streams.some((s) => s.tier === 'raw')) return false;
+    if (dayFilter !== 'all') {
+      const isLiveOrPre = g.state === 'in' || g.state === 'pre';
+      if (dayFilter === 'live' && !isLiveOrPre) return false;
+      if (dayFilter === 'today') {
+        if (!isLiveOrPre) {
+          const dt = g.startTime ? new Date(g.startTime) : null;
+          if (!dt || Number.isNaN(dt.getTime()) || dt.toDateString() !== todayStr) return false;
+        }
+      } else if (dayFilter === 'tomorrow') {
+        if (isLiveOrPre) return false;
+        const dt = g.startTime ? new Date(g.startTime) : null;
+        if (!dt || Number.isNaN(dt.getTime()) || dt.toDateString() !== tomorrowStr) return false;
+      } else if (dayFilter === 'week') {
+        if (isLiveOrPre) return false;
+      }
+    }
     if (q) {
       const hay = `${g.away.name} ${g.home.name} ${g.away.abbr} ${g.home.abbr} ${g.sport} ${g.note} ${g.streams.map((s) => s.name).join(' ')}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -86,11 +106,25 @@ export function filterUniverse(games, state) {
   const stateOrder = { in: 0, pre: 1, upcoming: 2 };
   list.sort((a, b) => {
     if (stateOrder[a.state] !== stateOrder[b.state]) return stateOrder[a.state] - stateOrder[b.state];
+    if (state.sortBy === 'soonest' && a.state === 'upcoming' && b.state === 'upcoming') {
+      const ta = a.startTime ? Date.parse(a.startTime) : Number.MAX_SAFE_INTEGER;
+      const tb = b.startTime ? Date.parse(b.startTime) : Number.MAX_SAFE_INTEGER;
+      if (ta !== tb) return ta - tb;
+      return b.total - a.total;
+    }
     if (state.sortBy === 'my' && a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
     if (state.sortBy === 'progress' && b.gameProgress !== a.gameProgress) return b.gameProgress - a.gameProgress;
     return b.total - a.total;
   });
   return list;
+}
+
+export function getQuickFlipGames(games, state, limit = 4) {
+  const ranked = getRankedLiveGames(games, state).filter((g) => !g.isSkipped);
+  return ranked.slice(0, Math.max(1, limit)).map((g) => ({
+    ...g,
+    isCrunch: g.state === 'in' && !g.inBreak && Number(g.breakdown?.crunch || 0) >= 20
+  }));
 }
 
 export function countLiveBySport(games, sportId) {

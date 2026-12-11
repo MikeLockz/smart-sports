@@ -1587,3 +1587,147 @@ button, input, select {
     outline-offset: 2px;
   }
 }
+
+/* Live Quick-Flip Scoreboard Ticker */
+.quick-flip-ticker {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-flip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.quick-flip-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 8px;
+}
+
+.quick-flip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  background: var(--card);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.quick-flip-card:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 6%, var(--card));
+}
+
+.quick-flip-card.is-on {
+  border-color: var(--success);
+  cursor: default;
+}
+
+.quick-flip-card.is-crunch:not(.is-on) {
+  border-color: color-mix(in srgb, var(--warning) 70%, var(--card-border));
+}
+
+.quick-flip-top,
+.quick-flip-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.quick-flip-clock {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.quick-flip-matchup {
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Accessible Single-Row Day Filter Tablist */
+.day-strip {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scroll-snap-type: inline proximity;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 10px;
+  scrollbar-width: none;
+}
+
+.day-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.day-tab {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.day-tab:hover {
+  color: var(--fg);
+}
+
+.day-tab[aria-selected="true"] {
+  color: var(--fg);
+}
+
+.day-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid var(--primary);
+}
+
+/* Day Group Divider Headers */
+.match-day-divider {
+  padding: 8px 14px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--fg) 4%, var(--card));
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Below-the-fold performance for long 7-day upcoming lists */
+.match-row-wrap.is-upcoming {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 64px;
+}
+
+:where([data-style="minimal"]) .quick-flip-ticker,
+:where([data-style="minimal"]) .day-strip,
+:where([data-style="minimal"]) .match-day-divider {
+  display: none;
+}

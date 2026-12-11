@@ -27,7 +27,8 @@ export const SPORTS = [
   { id: 'gleague',    name: 'G League',     short: 'GLG',   tier: 'tier2', color: 'var(--chart-2)' },
   { id: 'milb',       name: 'MiLB',         short: 'MiLB',  tier: 'tier2', color: 'var(--chart-6)' },
   { id: 'fhockey',    name: 'Field Hockey', short: 'FHKY',  tier: 'tier2', color: 'var(--success)' },
-  { id: 'wpolo',      name: 'Water Polo',   short: 'WPOLO', tier: 'tier2', color: 'var(--chart-5)' }
+  { id: 'wpolo',      name: 'Water Polo',   short: 'WPOLO', tier: 'tier2', color: 'var(--chart-5)' },
+  { id: 'ppv',        name: 'Live Events',  short: 'PPV',   tier: 'tier2', color: 'var(--warning)' }
 ];
 
 export function isTier2Sport(id) {
