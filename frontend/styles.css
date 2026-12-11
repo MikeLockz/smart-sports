@@ -1731,3 +1731,322 @@ button, input, select {
 :where([data-style="minimal"]) .match-day-divider {
   display: none;
 }
+
+/* /debug Declarative Config View */
+.debug-brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.debug-brand-link:hover .brand-title {
+  color: var(--primary);
+}
+
+.debug-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.debug-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.debug-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.debug-stat-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--content);
+  border: 1px solid var(--card-border);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.debug-stat-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.debug-tabs-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.debug-panels {
+  display: grid;
+}
+
+.debug-panels > [role="tabpanel"] {
+  grid-area: 1 / 1;
+}
+
+.debug-panel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.debug-empty {
+  padding: 20px 8px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.debug-sport-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* Responsive semantic tables (sticky headers + @container stacked cards on small widths) */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(560px, 75vh);
+  container-type: inline-size;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+}
+
+.table-wrapper:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.debug-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.debug-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+.debug-table thead th {
+  background: var(--sidebar);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.debug-table tbody th,
+.debug-table tbody td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--card-border);
+  vertical-align: top;
+}
+
+.debug-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--card);
+  font-weight: 600;
+}
+
+.debug-table tbody tr:last-child th,
+.debug-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.debug-table tbody tr:hover th,
+.debug-table tbody tr:hover td {
+  background: var(--content);
+}
+
+.debug-sports-table {
+  --label-2: "Key";
+  --label-3: "Base Score";
+  --label-4: "Pregame";
+  --label-5: "HT Return";
+  --label-6: "Close / Blowout";
+}
+
+.debug-teams-table {
+  --label-2: "Sport";
+  --label-3: "Bonus";
+  --label-4: "Blowout Guard";
+  --label-5: "Match Keys";
+  --label-6: "Preferred Channels";
+}
+
+@container (width < 600px) {
+  .debug-table,
+  .debug-table thead,
+  .debug-table tbody,
+  .debug-table tr,
+  .debug-table th,
+  .debug-table td {
+    display: block;
+  }
+
+  .debug-table thead {
+    display: none;
+  }
+
+  .debug-table tbody tr {
+    margin: 10px;
+    border: 1px solid var(--card-border);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--content);
+  }
+
+  .debug-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .debug-table tbody td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px 12px;
+    padding: 8px 12px;
+  }
+
+  .debug-table tbody td:nth-child(2)::before { content: var(--label-2); color: var(--muted); font-weight: 600; flex-shrink: 0; }
+  .debug-table tbody td:nth-child(3)::before { content: var(--label-3); color: var(--muted); font-weight: 600; flex-shrink: 0; }
+  .debug-table tbody td:nth-child(4)::before { content: var(--label-4); color: var(--muted); font-weight: 600; flex-shrink: 0; }
+  .debug-table tbody td:nth-child(5)::before { content: var(--label-5); color: var(--muted); font-weight: 600; flex-shrink: 0; }
+  .debug-table tbody td:nth-child(6)::before { content: var(--label-6); color: var(--muted); font-weight: 600; flex-shrink: 0; }
+}
+
+.debug-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.debug-alias-chip,
+.debug-channel-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  background: var(--content);
+  border: 1px solid var(--card-border);
+  color: var(--fg);
+}
+
+.debug-channel-chip {
+  color: var(--muted);
+}
+
+.debug-kv-grid,
+.debug-weights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.debug-subcard {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--content);
+  border: 1px solid var(--card-border);
+  font-size: 12.5px;
+}
+
+.debug-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.debug-dl-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--content);
+  font-size: 12px;
+}
+
+.debug-dl-row dt,
+.debug-dl-row dd {
+  margin: 0;
+}
+
+.debug-copy-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.debug-copy-btn {
+  min-inline-size: 24px;
+  min-block-size: 28px;
+}
+
+.debug-copy-status {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--success);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.debug-copy-btn[data-copied] + .debug-copy-status {
+  opacity: 1;
+  color: var(--success);
+}
+
+.debug-copy-btn[data-failed] + .debug-copy-status {
+  opacity: 1;
+  color: var(--error);
+}
+
+.debug-json-pre {
+  margin: 0;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--content);
+  border: 1px solid var(--card-border);
+  overflow: auto;
+  max-block-size: 65vh;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg);
+}
+
+.debug-json-pre:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}

@@ -27,6 +27,7 @@ jobs:
           node --check frontend/style-variant.js
           node --check frontend/player.js
           node --check frontend/app.js
+          node --check frontend/debug.js
           node --test tools/test_frontend.mjs
   image-build-components:
     runs-on: ubuntu-24.04
