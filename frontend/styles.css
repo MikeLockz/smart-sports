@@ -700,7 +700,10 @@ button, input, select {
 
 .input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-color: var(--primary); }
 .btn:focus-visible,
+.day-tab:focus-visible,
 .sport-tab:focus-visible,
+.sched-day-btn:focus-visible,
+.sched-backup-chip:focus-visible,
 .link-btn:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
@@ -778,10 +781,46 @@ button, input, select {
 
 @media (min-width: 1024px) {
   .match-head, .match-row {
-    grid-template-columns: 76px minmax(0, 4.5fr) minmax(0, 1.8fr) minmax(0, 1.6fr) 142px;
+    grid-template-columns: 126px minmax(0, 4.3fr) minmax(0, 1.8fr) minmax(0, 1.5fr) 142px;
     gap: 12px;
   }
   .match-head { display: grid; }
+}
+
+.match-rank-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.match-rank-num {
+  font-size: 12px;
+  min-width: 22px;
+}
+
+.match-pts {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.match-empty {
+  padding: 32px 16px;
+  text-align: center;
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.match-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .match-row { cursor: pointer; transition: background 0.12s ease; }
@@ -969,6 +1008,7 @@ button, input, select {
   & .sport-count,
   & .match-head,
   & .match-rank-num,
+  & .match-pts,
   & .match-note,
   & .match-progress,
   & .match-col-feed,
@@ -1681,6 +1721,9 @@ button, input, select {
   position: relative;
   flex: none;
   scroll-snap-align: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 8px 12px;
   border: 0;
   background: transparent;
@@ -1690,6 +1733,391 @@ button, input, select {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+}
+
+.day-tab-count {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-tab[aria-selected="true"] .day-tab-count {
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  color: var(--primary);
+}
+
+.sport-clear {
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.85;
+  margin-left: 1px;
+}
+
+/* Full-Day Hourly Schedule View */
+.schedule-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sched-day-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.sched-day-bar::-webkit-scrollbar { display: none; }
+
+.sched-day-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.sched-day-btn:hover {
+  border-color: var(--primary);
+}
+
+.sched-day-btn.active {
+  background: var(--primary);
+  color: var(--primary-fg);
+  border-color: var(--primary);
+}
+
+.sched-day-main {
+  font-weight: 600;
+}
+
+.sched-day-sub {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.sched-day-btn.active .sched-day-sub {
+  color: color-mix(in srgb, var(--primary-fg) 84%, transparent);
+}
+
+.sched-day-count {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sched-day-btn.active .sched-day-count {
+  background: color-mix(in srgb, var(--primary-fg) 22%, transparent);
+  color: var(--primary-fg);
+}
+
+.sched-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.sched-summary-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sched-summary-date {
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.schedule-timeline {
+  display: flex;
+  flex-direction: column;
+}
+
+.sched-timeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sched-hour {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  border-top: 1px solid var(--card-border);
+  transition: background 0.12s ease;
+}
+
+.sched-hour:first-of-type {
+  border-top: none;
+}
+
+.sched-hour.is-off-air {
+  background: transparent;
+}
+
+.sched-hour.is-past:not(.is-now) {
+  opacity: 0.68;
+}
+
+.sched-hour.is-now {
+  background: color-mix(in srgb, var(--primary) 7%, transparent);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.sched-gutter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 10px 12px 10px 8px;
+  border-right: 1px solid var(--card-border);
+  background: color-mix(in srgb, var(--sidebar) 45%, transparent);
+}
+
+.sched-hour.is-off-air .sched-gutter {
+  padding-block: 6px;
+  justify-content: center;
+}
+
+.sched-hour-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.sched-hour.is-off-air .sched-hour-label {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 11.5px;
+}
+
+.sched-now-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-fg);
+}
+
+.sched-overlap-count {
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.sched-off-air-cell {
+  display: flex;
+  align-items: center;
+  padding: 6px 14px;
+}
+
+.sched-off-air-label {
+  font-size: 11.5px;
+  color: var(--placeholder);
+}
+
+.sched-hour-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  min-width: 0;
+}
+
+.sched-segments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sched-gap-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px dashed var(--card-border);
+  font-size: 11.5px;
+}
+
+.sched-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--content);
+  border: 1px solid var(--card-border);
+}
+
+@media (min-width: 640px) {
+  .sched-pick {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
+.sched-pick.is-fav {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--card-border));
+}
+
+.sched-pick.is-live-now {
+  border-color: color-mix(in srgb, var(--error) 55%, var(--card-border));
+  background: color-mix(in srgb, var(--error) 5%, var(--content));
+}
+
+.sched-pick-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sched-pick-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sched-status-pill {
+  font-size: 11px;
+}
+
+.sched-pts-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.sched-pick-title {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.sched-pick-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
+
+.sched-feed-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 240px;
+}
+
+.sched-pick-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sched-backups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.sched-backups-label {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.sched-backup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sched-backup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 230px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--card-border);
+  background: var(--card);
+  color: var(--fg);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.sched-backup-chip:hover {
+  border-color: var(--primary);
+}
+
+.sched-backup-chip .badge {
+  font-size: 10px;
+  padding: 1px 5px;
+}
+
+.sched-backup-name {
+  font-weight: 500;
+}
+
+.sched-more-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+@media (max-width: 480px) {
+  .sched-hour {
+    grid-template-columns: 60px minmax(0, 1fr);
+  }
+  .sched-gutter {
+    padding-inline: 6px;
+  }
+  .sched-hour-body {
+    padding: 8px 10px;
+  }
 }
 
 .day-tab:hover {

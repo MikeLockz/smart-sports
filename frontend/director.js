@@ -1,3 +1,50 @@
+export const ESTIMATED_DURATION_MIN = {
+  nfl: 195,
+  cfb: 210,
+  nba: 150,
+  cbb: 120,
+  nhl: 150,
+  mlb: 170,
+  f1: 120,
+  mma: 180,
+  soccer: 120,
+  rugby: 110,
+  cricket: 210,
+  tennis: 150,
+  golf: 240,
+  afl: 150,
+  wbball: 120,
+  motorsport: 150,
+  cbase: 180,
+  csoft: 120,
+  altfb: 180,
+  lax: 120,
+  chockey: 150,
+  vball: 120,
+  gleague: 135,
+  milb: 165,
+  fhockey: 100,
+  wpolo: 90,
+  ppv: 120
+};
+
+const TIER2_GAP_FILLER_SPORTS = new Set([
+  'cbase',
+  'csoft',
+  'altfb',
+  'lax',
+  'chockey',
+  'vball',
+  'gleague',
+  'milb',
+  'fhockey',
+  'wpolo',
+  'ppv'
+]);
+
+const STALE_PREGAME_MS = 90 * 60 * 1000;
+const STALE_DELAY_PREGAME_MS = 360 * 60 * 1000;
+
 export function calcTotal(game) {
   const b = game.breakdown;
   return b.base + b.fav + b.conf + b.stakes + b.quality + b.crunch + b.blowout + b.buzz + b.pregame;
@@ -8,9 +55,42 @@ export function getActiveStream(game, selectedStreamByGame = {}) {
   return game.streams.find((s) => s.id === chosenId) || game.streams[0];
 }
 
-export function getRankedLiveGames(games, state) {
+export function getLocalDayStart(nowMs = Date.now(), dayOffset = 0) {
+  const d = new Date(nowMs);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + dayOffset, 0, 0, 0, 0);
+}
+
+export function getLocalDayKey(dateLike) {
+  if (dateLike === null || dateLike === undefined || dateLike === '') return '';
+  const d = dateLike instanceof Date ? dateLike : new Date(dateLike);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function parseLocalDayKey(dayKey) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dayKey || ''));
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  return new Date(year, month, day, 0, 0, 0, 0);
+}
+
+export function isStalePregameGame(game, nowMs = Date.now()) {
+  if (!game || game.state !== 'pre' || !game.startTime) return false;
+  const startMs = Date.parse(game.startTime);
+  if (!Number.isFinite(startMs)) return false;
+  const clock = String(game.clock || '').toLowerCase();
+  const maxAge = clock.includes('delay') ? STALE_DELAY_PREGAME_MS : STALE_PREGAME_MS;
+  return nowMs - startMs > maxAge;
+}
+
+export function getRankedLiveGames(games, state, nowMs = Date.now()) {
   return games
-    .filter((g) => g.state === 'in' || g.state === 'pre')
+    .filter((g) => (g.state === 'in' || g.state === 'pre') && !isStalePregameGame(g, nowMs))
     .map((g) => ({
       ...g,
       total: typeof g.total === 'number' ? g.total : calcTotal(g),
@@ -20,8 +100,8 @@ export function getRankedLiveGames(games, state) {
     .sort((a, b) => b.total - a.total);
 }
 
-export function evaluateDirector(games, state) {
-  const ranked = getRankedLiveGames(games, state);
+export function evaluateDirector(games, state, nowMs = Date.now()) {
+  const ranked = getRankedLiveGames(games, state, nowMs);
   const eligible = ranked.filter((g) => !g.isSkipped);
   let active = null;
   let pausedPrimary = null;
@@ -61,41 +141,69 @@ export function evaluateDirector(games, state) {
   return { status, active, pausedPrimary, ranked, runnerUp };
 }
 
+function getGameStartMs(game, nowMs = Date.now()) {
+  if (!game?.startTime) {
+    return game?.state === 'in' ? nowMs : Number.MAX_SAFE_INTEGER;
+  }
+  const ts = Date.parse(game.startTime);
+  return Number.isFinite(ts) ? ts : (game?.state === 'in' ? nowMs : Number.MAX_SAFE_INTEGER);
+}
+
+export function filterGamesByDay(games, dayFilter = 'live', nowMs = Date.now()) {
+  const todayStart = getLocalDayStart(nowMs, 0);
+  const tomorrowStart = getLocalDayStart(nowMs, 1);
+  const weekEnd = getLocalDayStart(nowMs, 7);
+  const todayKey = getLocalDayKey(todayStart);
+  const tomorrowKey = getLocalDayKey(tomorrowStart);
+  const todayStartMs = todayStart.getTime();
+  const weekEndMs = weekEnd.getTime();
+
+  return games.filter((g) => {
+    if (isStalePregameGame(g, nowMs)) return false;
+
+    if (dayFilter === 'live') {
+      return g.state === 'in';
+    }
+    if (dayFilter === 'today') {
+      if (g.state === 'in') {
+        if (!g.startTime) return true;
+        const gKey = getLocalDayKey(g.startTime);
+        return !gKey || gKey === todayKey || Date.parse(g.startTime) <= nowMs;
+      }
+      if (!g.startTime) return false;
+      return getLocalDayKey(g.startTime) === todayKey;
+    }
+    if (dayFilter === 'tomorrow') {
+      if (!g.startTime) return false;
+      return getLocalDayKey(g.startTime) === tomorrowKey;
+    }
+    if (dayFilter === 'week') {
+      if (g.state === 'in') return true;
+      const startMs = getGameStartMs(g);
+      if (startMs === Number.MAX_SAFE_INTEGER) return false;
+      return startMs >= todayStartMs && startMs < weekEndMs;
+    }
+    return true;
+  });
+}
+
 export function filterUniverse(games, state, nowMs = Date.now()) {
-  const rankedMap = new Map(getRankedLiveGames(games, state).map((g) => [g.id, g]));
-  let list = games.map((g) => rankedMap.get(g.id) || {
+  const rankedMap = new Map(getRankedLiveGames(games, state, nowMs).map((g) => [g.id, g]));
+  const dayFilter = state.dayFilter || 'all';
+
+  let list = filterGamesByDay(games, dayFilter, nowMs).map((g) => rankedMap.get(g.id) || {
     ...g,
     total: typeof g.total === 'number' ? g.total : calcTotal(g),
     isSkipped: Boolean(g.isSkipped || state.skippedIds.has(g.id)),
     isPinned: Boolean(g.isPinned || state.pinnedGameId === g.id)
   });
 
-  const dayFilter = state.dayFilter || 'all';
-  const todayStr = new Date(nowMs).toDateString();
-  const tomorrowStr = new Date(nowMs + 86400000).toDateString();
-
   const q = (state.search || '').trim().toLowerCase();
   list = list.filter((g) => {
     if (state.sportFilter === 'my' && !g.isFavorite) return false;
-    if (state.sportFilter !== 'all' && state.sportFilter !== 'my' && g.sport !== state.sportFilter) return false;
+    if (state.sportFilter && state.sportFilter !== 'all' && state.sportFilter !== 'my' && g.sport !== state.sportFilter) return false;
     if (state.streamFilter === 'curated' && !g.streams.some((s) => s.tier === 'curated')) return false;
     if (state.streamFilter === 'raw' && !g.streams.some((s) => s.tier === 'raw')) return false;
-    if (dayFilter !== 'all') {
-      const isLiveOrPre = g.state === 'in' || g.state === 'pre';
-      if (dayFilter === 'live' && !isLiveOrPre) return false;
-      if (dayFilter === 'today') {
-        if (!isLiveOrPre) {
-          const dt = g.startTime ? new Date(g.startTime) : null;
-          if (!dt || Number.isNaN(dt.getTime()) || dt.toDateString() !== todayStr) return false;
-        }
-      } else if (dayFilter === 'tomorrow') {
-        if (isLiveOrPre) return false;
-        const dt = g.startTime ? new Date(g.startTime) : null;
-        if (!dt || Number.isNaN(dt.getTime()) || dt.toDateString() !== tomorrowStr) return false;
-      } else if (dayFilter === 'week') {
-        if (isLiveOrPre) return false;
-      }
-    }
     if (q) {
       const hay = `${g.away.name} ${g.home.name} ${g.away.abbr} ${g.home.abbr} ${g.sport} ${g.note} ${g.streams.map((s) => s.name).join(' ')}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -104,31 +212,43 @@ export function filterUniverse(games, state, nowMs = Date.now()) {
   });
 
   const stateOrder = { in: 0, pre: 1, upcoming: 2 };
+  const strictPointsDay = dayFilter === 'today' || dayFilter === 'tomorrow' || dayFilter === 'week';
+
   list.sort((a, b) => {
-    if (stateOrder[a.state] !== stateOrder[b.state]) return stateOrder[a.state] - stateOrder[b.state];
-    if (state.sortBy === 'soonest' && a.state === 'upcoming' && b.state === 'upcoming') {
-      const ta = a.startTime ? Date.parse(a.startTime) : Number.MAX_SAFE_INTEGER;
-      const tb = b.startTime ? Date.parse(b.startTime) : Number.MAX_SAFE_INTEGER;
+    if (state.sortBy === 'soonest') {
+      const ta = getGameStartMs(a, nowMs);
+      const tb = getGameStartMs(b, nowMs);
       if (ta !== tb) return ta - tb;
       return b.total - a.total;
     }
-    if (state.sortBy === 'my' && a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
-    if (state.sortBy === 'progress' && b.gameProgress !== a.gameProgress) return b.gameProgress - a.gameProgress;
-    return b.total - a.total;
+    if (state.sortBy === 'my' && a.isFavorite !== b.isFavorite) {
+      return a.isFavorite ? -1 : 1;
+    }
+    if (state.sortBy === 'progress' && b.gameProgress !== a.gameProgress) {
+      return b.gameProgress - a.gameProgress;
+    }
+    if (!strictPointsDay && stateOrder[a.state] !== stateOrder[b.state]) {
+      return stateOrder[a.state] - stateOrder[b.state];
+    }
+    if (b.total !== a.total) return b.total - a.total;
+    const ta = getGameStartMs(a, nowMs);
+    const tb = getGameStartMs(b, nowMs);
+    if (ta !== tb) return ta - tb;
+    return String(a.id).localeCompare(String(b.id));
   });
   return list;
 }
 
-export function getQuickFlipGames(games, state, limit = 4) {
-  const ranked = getRankedLiveGames(games, state).filter((g) => !g.isSkipped);
+export function getQuickFlipGames(games, state, limit = 4, nowMs = Date.now()) {
+  const ranked = getRankedLiveGames(games, state, nowMs).filter((g) => !g.isSkipped);
   return ranked.slice(0, Math.max(1, limit)).map((g) => ({
     ...g,
     isCrunch: g.state === 'in' && !g.inBreak && Number(g.breakdown?.crunch || 0) >= 20
   }));
 }
 
-export function countLiveBySport(games, sportId) {
-  return games.filter((g) => (g.state === 'in' || g.state === 'pre') && (
+export function countLiveBySport(games, sportId, nowMs = Date.now()) {
+  return games.filter((g) => g.state === 'in' && !isStalePregameGame(g, nowMs) && (
     sportId === 'all' ? true : sportId === 'my' ? g.isFavorite : g.sport === sportId
   )).length;
 }
@@ -137,4 +257,255 @@ export function countGamesBySport(games, sportId) {
   return games.filter((g) => (
     sportId === 'all' ? true : sportId === 'my' ? g.isFavorite : g.sport === sportId
   )).length;
+}
+
+export function getEstimatedGameWindow(game, nowMs = Date.now()) {
+  if (!game || isStalePregameGame(game, nowMs)) return null;
+  const durationMin = ESTIMATED_DURATION_MIN[game.sport] || 150;
+  const durationMs = durationMin * 60 * 1000;
+  const parsedStart = game.startTime ? Date.parse(game.startTime) : NaN;
+
+  if (Number.isFinite(parsedStart)) {
+    let startMs = parsedStart;
+    let endMs = parsedStart + durationMs;
+    if (game.state === 'in') {
+      const progress = typeof game.gameProgress === 'number' ? game.gameProgress : 0;
+      if (progress > 0 && progress < 100) {
+        const remMin = Math.max(15, Math.round(durationMin * (1 - progress / 100)));
+        endMs = Math.max(endMs, nowMs + remMin * 60 * 1000);
+      }
+      if (endMs <= nowMs) {
+        endMs = nowMs + 30 * 60 * 1000;
+      }
+      if (startMs > nowMs) {
+        startMs = nowMs;
+      }
+    }
+    return { startMs, endMs, durationMin };
+  }
+
+  if (game.state === 'in') {
+    return {
+      startMs: nowMs - 30 * 60 * 1000,
+      endMs: nowMs + 90 * 60 * 1000,
+      durationMin: 120
+    };
+  }
+  return null;
+}
+
+function compareDirectorPriority(a, b) {
+  const totalA = typeof a.total === 'number' ? a.total : calcTotal(a);
+  const totalB = typeof b.total === 'number' ? b.total : calcTotal(b);
+  if (totalB !== totalA) return totalB - totalA;
+  if (Boolean(a.isFavorite) !== Boolean(b.isFavorite)) return a.isFavorite ? -1 : 1;
+  const ta = getGameStartMs(a);
+  const tb = getGameStartMs(b);
+  if (ta !== tb) return ta - tb;
+  return String(a.id).localeCompare(String(b.id));
+}
+
+export function pickDirectorWinner(candidates) {
+  if (!candidates || candidates.length === 0) return null;
+  const nonSkipped = candidates.filter((g) => !g.isSkipped);
+  let pool = nonSkipped.length > 0 ? nonSkipped : candidates;
+  const hasPrime = pool.some((g) => g.sportTier !== 'tier2');
+  if (hasPrime) {
+    const nonGap = pool.filter((g) => !TIER2_GAP_FILLER_SPORTS.has(g.sport));
+    if (nonGap.length > 0) pool = nonGap;
+  }
+  return [...pool].sort(compareDirectorPriority)[0] || null;
+}
+
+export function getScheduleDays(games, nowMs = Date.now(), numDays = 7) {
+  const windowed = [];
+  for (const g of games) {
+    const win = getEstimatedGameWindow(g, nowMs);
+    if (win) windowed.push({ game: g, ...win });
+  }
+
+  const days = [];
+  for (let offset = 0; offset < numDays; offset += 1) {
+    const dayStart = getLocalDayStart(nowMs, offset);
+    const dayEnd = getLocalDayStart(nowMs, offset + 1);
+    const startMs = dayStart.getTime();
+    const endMs = dayEnd.getTime();
+    const key = getLocalDayKey(dayStart);
+    const count = windowed.filter((item) => item.startMs < endMs && item.endMs > startMs).length;
+    const weekday = dayStart.toLocaleDateString(undefined, { weekday: 'short' });
+    const dateLabel = dayStart.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const shortLabel = offset === 0 ? 'Today' : offset === 1 ? 'Tomorrow' : weekday;
+    const fullLabel = offset === 0
+      ? `Today · ${weekday}, ${dateLabel}`
+      : offset === 1
+        ? `Tomorrow · ${weekday}, ${dateLabel}`
+        : `${weekday}, ${dateLabel}`;
+    days.push({
+      key,
+      offset,
+      dateMs: startMs,
+      shortLabel,
+      dateLabel,
+      fullLabel,
+      count
+    });
+  }
+  return days;
+}
+
+export function buildHourlySchedule(games, { dayKey = null, nowMs = Date.now(), activeGameId = null } = {}) {
+  const todayStart = getLocalDayStart(nowMs, 0);
+  const todayKey = getLocalDayKey(todayStart);
+  const targetStart = parseLocalDayKey(dayKey) || todayStart;
+  const resolvedDayKey = getLocalDayKey(targetStart);
+  const year = targetStart.getFullYear();
+  const month = targetStart.getMonth();
+  const day = targetStart.getDate();
+  const dayStartMs = targetStart.getTime();
+  const dayEndMs = new Date(year, month, day + 1, 0, 0, 0, 0).getTime();
+
+  const items = [];
+  for (const g of games) {
+    const win = getEstimatedGameWindow(g, nowMs);
+    if (!win) continue;
+    if (win.startMs < dayEndMs && win.endMs > dayStartMs) {
+      items.push({
+        game: {
+          ...g,
+          total: typeof g.total === 'number' ? g.total : calcTotal(g)
+        },
+        startMs: win.startMs,
+        endMs: win.endMs,
+        durationMin: win.durationMin
+      });
+    }
+  }
+
+  const hours = [];
+  let activeHours = 0;
+  let peakGame = null;
+  let currentHour = -1;
+
+  for (let h = 0; h < 24; h += 1) {
+    const hourStartMs = new Date(year, month, day, h, 0, 0, 0).getTime();
+    const hourEndMs = new Date(year, month, day, h + 1, 0, 0, 0).getTime();
+    const isCurrentHour = nowMs >= hourStartMs && nowMs < hourEndMs;
+    const isPastHour = hourEndMs <= nowMs;
+    if (isCurrentHour) currentHour = h;
+
+    const overlapping = items
+      .filter((it) => it.startMs < hourEndMs && it.endMs > hourStartMs)
+      .sort((a, b) => compareDirectorPriority(a.game, b.game));
+
+    if (overlapping.length === 0) {
+      hours.push({
+        hour: h,
+        hourStartMs,
+        hourEndMs,
+        isCurrentHour,
+        isPastHour,
+        primaryGame: null,
+        segments: [],
+        games: [],
+        backups: []
+      });
+      continue;
+    }
+
+    activeHours += 1;
+
+    const boundSet = new Set([hourStartMs, hourEndMs]);
+    for (const it of overlapping) {
+      if (it.startMs > hourStartMs && it.startMs < hourEndMs) boundSet.add(it.startMs);
+      if (it.endMs > hourStartMs && it.endMs < hourEndMs) boundSet.add(it.endMs);
+    }
+    const bounds = Array.from(boundSet).sort((a, b) => a - b);
+
+    const rawSegments = [];
+    for (let i = 0; i < bounds.length - 1; i += 1) {
+      const segStart = bounds[i];
+      const segEnd = bounds[i + 1];
+      if (segEnd <= segStart) continue;
+      const segActive = overlapping.filter((it) => it.startMs <= segStart && it.endMs >= segEnd);
+      let winnerItem = null;
+      if (segActive.length > 0) {
+        if (isCurrentHour && activeGameId && segStart <= nowMs && nowMs < segEnd) {
+          winnerItem = segActive.find((it) => it.game.id === activeGameId) || null;
+        }
+        if (!winnerItem) {
+          const winnerGame = pickDirectorWinner(segActive.map((it) => it.game));
+          winnerItem = segActive.find((it) => it.game.id === winnerGame?.id) || segActive[0];
+        }
+      }
+      const prev = rawSegments[rawSegments.length - 1];
+      const winnerId = winnerItem ? winnerItem.game.id : null;
+      const prevId = prev?.game ? prev.game.id : null;
+      if (prev && prevId === winnerId) {
+        prev.endMs = segEnd;
+      } else {
+        rawSegments.push({
+          startMs: segStart,
+          endMs: segEnd,
+          game: winnerItem ? winnerItem.game : null,
+          gameStartMs: winnerItem ? winnerItem.startMs : null,
+          gameEndMs: winnerItem ? winnerItem.endMs : null
+        });
+      }
+    }
+
+    const activeSegments = rawSegments.filter((s) => s.game !== null);
+    const segmentWinnerIds = new Set(activeSegments.map((s) => s.game.id));
+    const primaryGame = activeSegments.length > 0
+      ? [...activeSegments].map((s) => s.game).sort(compareDirectorPriority)[0]
+      : overlapping[0].game;
+
+    if (primaryGame && (!peakGame || compareDirectorPriority(primaryGame, peakGame) < 0)) {
+      peakGame = primaryGame;
+    }
+
+    const backups = overlapping
+      .filter((it) => !segmentWinnerIds.has(it.game.id))
+      .map((it) => ({
+        ...it.game,
+        windowStartMs: it.startMs,
+        windowEndMs: it.endMs
+      }));
+
+    hours.push({
+      hour: h,
+      hourStartMs,
+      hourEndMs,
+      isCurrentHour,
+      isPastHour,
+      primaryGame,
+      segments: rawSegments,
+      games: overlapping.map((it) => ({
+        ...it.game,
+        windowStartMs: it.startMs,
+        windowEndMs: it.endMs
+      })),
+      backups
+    });
+  }
+
+  const weekday = targetStart.toLocaleDateString(undefined, { weekday: 'short' });
+  const dateLabel = targetStart.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const isToday = resolvedDayKey === todayKey;
+  const tomorrowKey = getLocalDayKey(getLocalDayStart(nowMs, 1));
+  const dayLabel = isToday
+    ? `Today · ${weekday}, ${dateLabel}`
+    : resolvedDayKey === tomorrowKey
+      ? `Tomorrow · ${weekday}, ${dateLabel}`
+      : `${weekday}, ${dateLabel}`;
+
+  return {
+    dayKey: resolvedDayKey,
+    dayLabel,
+    isToday,
+    totalGames: items.length,
+    activeHours,
+    peakGame,
+    currentHour,
+    hours
+  };
 }
