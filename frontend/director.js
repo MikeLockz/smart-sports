@@ -436,6 +436,7 @@ export function buildHourlySchedule(
         isCurrentHour,
         isPastHour,
         primaryGame: null,
+        liveGames: [],
         segments: [],
         games: [],
         backups: []
@@ -537,8 +538,29 @@ export function buildHourlySchedule(
       peakGame = primaryGame;
     }
 
+    const liveGames = isCurrentHour
+      ? overlappingVisible
+          .filter((it) => (
+            it.game.state === 'in'
+            || (activeGameId && it.game.id === activeGameId && it.startMs <= nowMs && it.endMs > nowMs)
+          ))
+          .map((it) => ({
+            ...it.game,
+            windowStartMs: it.startMs,
+            windowEndMs: it.endMs
+          }))
+          .sort((a, b) => {
+            const aActive = activeGameId && a.id === activeGameId ? 0 : 1;
+            const bActive = activeGameId && b.id === activeGameId ? 0 : 1;
+            if (aActive !== bActive) return aActive - bActive;
+            if (Boolean(a.isSkipped) !== Boolean(b.isSkipped)) return a.isSkipped ? 1 : -1;
+            return compareDirectorPriority(a, b);
+          })
+      : [];
+    const liveGameIds = new Set(liveGames.map((g) => g.id));
+
     const backups = overlappingVisible
-      .filter((it) => !segmentWinnerIds.has(it.game.id))
+      .filter((it) => !segmentWinnerIds.has(it.game.id) && !liveGameIds.has(it.game.id))
       .map((it) => ({
         ...it.game,
         windowStartMs: it.startMs,
@@ -553,6 +575,7 @@ export function buildHourlySchedule(
       isCurrentHour,
       isPastHour,
       primaryGame,
+      liveGames,
       segments: activeSegments.length > 0 ? rawSegments : [],
       games: overlappingVisible.map((it) => ({
         ...it.game,
