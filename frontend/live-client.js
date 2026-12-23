@@ -167,7 +167,9 @@ export function normalizeGame(raw, { skippedIds = new Set(), pinnedGameId = null
   const isFavorite = Boolean(favLabel || breakdown.fav > 0 || away.isFav || home.isFav);
   const clock = uiState === 'upcoming'
     ? formatUpcomingStart(raw.startTime, nowMs)
-    : (raw.statusDetail || (uiState === 'pre' ? 'PREGAME' : 'LIVE'));
+    : uiState === 'post'
+      ? (raw.statusDetail || 'FINAL')
+      : (raw.statusDetail || (uiState === 'pre' ? 'PREGAME' : 'LIVE'));
 
   return {
     id,
@@ -177,6 +179,7 @@ export function normalizeGame(raw, { skippedIds = new Set(), pinnedGameId = null
     name: String(raw.name || raw.shortName || `${away.name} at ${home.name}`),
     shortName: String(raw.shortName || `${away.abbr} @ ${home.abbr}`),
     startTime: raw.startTime || null,
+    endTime: raw.endTime || null,
     inBreak: Boolean(raw.inBreak),
     breakKind: String(raw.breakKind || ''),
     resumeAt: raw.resumeAt || null,
@@ -187,7 +190,7 @@ export function normalizeGame(raw, { skippedIds = new Set(), pinnedGameId = null
     away,
     home,
     clock,
-    gameProgress: typeof raw.gameProgress === 'number' ? raw.gameProgress : 0,
+    gameProgress: typeof raw.gameProgress === 'number' ? raw.gameProgress : (uiState === 'post' ? 100 : 0),
     htReturnMin: typeof raw.htReturnMin === 'number' ? raw.htReturnMin : 0,
     note: String(raw.note || raw.channelName || ''),
     stakes: formatStakesLabel(b.stakesTier),
@@ -220,6 +223,7 @@ export function normalizeDirectorState(raw, nowMs = Date.now()) {
       runnerUp: null,
       nextUpcoming: null,
       games: [],
+      completedGames: [],
       skippedIds: new Set(),
       filteredGames: [],
       feedHistory: [],
@@ -247,6 +251,15 @@ export function normalizeDirectorState(raw, nowMs = Date.now()) {
     byId.set(active.id, active);
   }
   const games = Array.from(byId.values());
+
+  const completedById = new Map();
+  for (const item of raw.completedGames || []) {
+    const norm = normalizeGame({ ...item, state: 'post' }, ctx);
+    if (norm && !byId.has(norm.id) && !completedById.has(norm.id)) {
+      completedById.set(norm.id, norm);
+    }
+  }
+  const completedGames = Array.from(completedById.values());
 
   const eligibleLive = games
     .filter((g) => (g.state === 'in' || g.state === 'pre') && !g.isSkipped)
@@ -305,6 +318,7 @@ export function normalizeDirectorState(raw, nowMs = Date.now()) {
     runnerUp,
     nextUpcoming: raw.nextUpcoming || null,
     games,
+    completedGames,
     skippedIds,
     filteredGames,
     feedHistory,
@@ -337,6 +351,7 @@ export function createLiveSportsClient({
   let lastToken = '';
   let lastRawPayload = null;
   let cachedScheduleUpcoming = [];
+  let cachedScheduleCompleted = [];
   let lastScheduleRev = -1;
   let lastScheduleEtag = '';
   let scheduleInFlight = false;
@@ -349,7 +364,9 @@ export function createLiveSportsClient({
 
   function mergeSchedule(raw) {
     if (!raw || typeof raw !== 'object') return raw;
-    if (!raw.upcomingPartial || cachedScheduleUpcoming.length === 0) return raw;
+    if (!raw.upcomingPartial || (cachedScheduleUpcoming.length === 0 && cachedScheduleCompleted.length === 0)) {
+      return raw;
+    }
     const seen = new Set();
     const mergedUpcoming = [];
     for (const list of [raw.upcomingGames || [], cachedScheduleUpcoming]) {
@@ -361,17 +378,35 @@ export function createLiveSportsClient({
         }
       }
     }
+    const seenComp = new Set();
+    const mergedCompleted = [];
+    for (const list of [raw.completedGames || [], cachedScheduleCompleted]) {
+      for (const item of list) {
+        const gid = String(item?.gameId || item?.id || '');
+        if (gid && !seenComp.has(gid)) {
+          seenComp.add(gid);
+          mergedCompleted.push(item);
+        }
+      }
+    }
     return {
       ...raw,
       upcomingGames: mergedUpcoming,
+      completedGames: mergedCompleted,
       upcomingPartial: false,
-      upcomingCount: mergedUpcoming.length
+      upcomingCount: mergedUpcoming.length,
+      completedCount: mergedCompleted.length
     };
   }
 
   async function fetchScheduleIfNeeded(targetRev) {
     if (stopped || scheduleInFlight || typeof fetchImpl !== 'function' || !scheduleUrl) return;
-    if (cachedScheduleUpcoming.length > 0 && typeof targetRev === 'number' && targetRev > 0 && targetRev === lastScheduleRev) {
+    if (
+      (cachedScheduleUpcoming.length > 0 || cachedScheduleCompleted.length > 0)
+      && typeof targetRev === 'number'
+      && targetRev > 0
+      && targetRev === lastScheduleRev
+    ) {
       return;
     }
     scheduleInFlight = true;
@@ -386,10 +421,15 @@ export function createLiveSportsClient({
       const etag = res.headers?.get?.('etag') || res.headers?.get?.('ETag') || '';
       if (etag) lastScheduleEtag = etag;
       const sched = await res.json();
-      if (sched && Array.isArray(sched.upcomingGames)) {
-        cachedScheduleUpcoming = sched.upcomingGames;
-        if (typeof sched.scheduleRevision === 'number') {
-          lastScheduleRev = sched.scheduleRevision;
+      if (sched && (Array.isArray(sched.upcomingGames) || Array.isArray(sched.completedGames))) {
+        const incomingRev = typeof sched.scheduleRevision === 'number' ? sched.scheduleRevision : -1;
+        if (incomingRev >= 0 && lastScheduleRev >= 0 && incomingRev < lastScheduleRev) {
+          return;
+        }
+        if (Array.isArray(sched.upcomingGames)) cachedScheduleUpcoming = sched.upcomingGames;
+        if (Array.isArray(sched.completedGames)) cachedScheduleCompleted = sched.completedGames;
+        if (incomingRev >= 0) {
+          lastScheduleRev = incomingRev;
         } else if (typeof targetRev === 'number' && targetRev > 0) {
           lastScheduleRev = targetRev;
         }
@@ -415,10 +455,15 @@ export function createLiveSportsClient({
     lastRawPayload = raw;
 
     const srev = typeof raw.scheduleRevision === 'number' ? raw.scheduleRevision : -1;
-    if (!raw.upcomingPartial && Array.isArray(raw.upcomingGames)) {
-      cachedScheduleUpcoming = raw.upcomingGames;
+    if (!raw.upcomingPartial && (Array.isArray(raw.upcomingGames) || Array.isArray(raw.completedGames))) {
+      if (Array.isArray(raw.upcomingGames)) cachedScheduleUpcoming = raw.upcomingGames;
+      if (Array.isArray(raw.completedGames)) cachedScheduleCompleted = raw.completedGames;
       if (srev >= 0) lastScheduleRev = srev;
-    } else if (raw.upcomingPartial && (cachedScheduleUpcoming.length === 0 || (srev > 0 && srev !== lastScheduleRev))) {
+    } else if (
+      raw.upcomingPartial
+      && ((cachedScheduleUpcoming.length === 0 && cachedScheduleCompleted.length === 0)
+        || (srev > 0 && srev !== lastScheduleRev))
+    ) {
       fetchScheduleIfNeeded(srev);
     }
     onState(mergeSchedule(raw));

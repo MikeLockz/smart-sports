@@ -93,6 +93,7 @@ function getViewModel() {
       runnerUp: null,
       nextUpcoming: null,
       games: [],
+      completedGames: [],
       skippedIds: new Set(),
       pinnedGameId: null,
       filteredGames: [],
@@ -242,6 +243,7 @@ function favBadge(label) {
 }
 
 function statusChip(game) {
+  if (game.state === 'post') return `<span class="badge pill-muted">${esc(game.clock || 'Final')}</span>`;
   if (game.state === 'upcoming') return `<span class="muted fw-600" style="font-size:12px">${esc(game.clock)}</span>`;
   if (game.state === 'pre') return `<span class="badge tint-primary">${esc(game.clock)}</span>`;
   if (game.inBreak) {
@@ -305,7 +307,9 @@ function formatRowMatchup(g) {
 
 function openXray(gameId) {
   const vm = getViewModel();
-  const g = vm.games.find((x) => x.id === gameId) || (vm.active?.id === gameId ? vm.active : null);
+  const g = vm.games.find((x) => x.id === gameId)
+    || (vm.completedGames || []).find((x) => x.id === gameId)
+    || (vm.active?.id === gameId ? vm.active : null);
   if (!g) return;
   openXrayGameId = gameId;
   const total = typeof g.total === 'number' ? g.total : calcTotal(g);
@@ -380,19 +384,23 @@ function openXray(gameId) {
                 </div>
                 <div class="muted" style="margin-top:2px">${esc(s.note)}</div>
               </div>
-              ${multiStream
-                ? `<button data-xray-select="${esc(g.id)}|${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm shrink-0 ${isSel ? 'btn-primary' : ''}">${isSel ? 'Active' : 'Use'}</button>`
-                : '<span class="badge tint-primary shrink-0">Active</span>'}
+              ${g.state === 'post'
+                ? (isSel ? '<span class="badge pill-muted shrink-0">Primary</span>' : '')
+                : multiStream
+                  ? `<button data-xray-select="${esc(g.id)}|${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm shrink-0 ${isSel ? 'btn-primary' : ''}">${isSel ? 'Active' : 'Use'}</button>`
+                  : '<span class="badge tint-primary shrink-0">Active</span>'}
             </div>
           `;
         }).join('')}
       </div>
 
       <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:10px;border-top:1px solid var(--border)">
-        ${g.state !== 'upcoming' ? `
-          <button data-xray-skip="${esc(g.id)}" type="button" class="btn btn-secondary">${vm.skippedIds.has(g.id) ? 'Restore Game' : 'Skip Until Final'}</button>
-          <button data-xray-pin="${esc(g.id)}" type="button" class="btn btn-primary">Watch / Pin on Smart Sports</button>
-        ` : '<span class="muted" style="font-size:12px">Auto-enters Smart Sports 10–15m before start</span>'}
+        ${g.state === 'post'
+          ? '<span class="muted" style="font-size:12px">Game Final · Historical Director Score</span>'
+          : g.state !== 'upcoming' ? `
+            <button data-xray-skip="${esc(g.id)}" type="button" class="btn btn-secondary">${vm.skippedIds.has(g.id) ? 'Restore Game' : 'Skip Until Final'}</button>
+            <button data-xray-pin="${esc(g.id)}" type="button" class="btn btn-primary">Watch / Pin on Smart Sports</button>
+          ` : '<span class="muted" style="font-size:12px">Auto-enters Smart Sports 10–15m before start</span>'}
       </div>
     </div>
   `;
@@ -813,7 +821,7 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
           <span class="muted">·</span>
           <span class="muted">${scheduleModel.totalGames} ${scheduleModel.totalGames === 1 ? 'game' : 'games'}</span>
           <span class="muted">·</span>
-          <span class="muted">${scheduleModel.activeHours}h expected on air</span>
+          <span class="muted">${scheduleModel.activeHours}h on air</span>
           ${peak ? `<span class="muted hide-sm">· Top pick: <strong style="color:var(--fg)">${esc(peak.shortName || peak.name)}</strong> <span class="mono">(${peak.total} pts)</span></span>` : ''}
           ${hasFilters ? '<button data-clear-filters="1" type="button" class="link-btn">Clear filters</button>' : ''}
         </div>
@@ -824,8 +832,8 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
 
       <div class="card schedule-timeline" role="region" aria-label="Full-day hourly schedule">
         <div class="sched-timeline-head">
-          <span>Full-Day Hourly Forecast · Expected on Smart Sports (CH 990001)</span>
-          <span class="muted hide-sm">Ranked by Director priority &amp; estimated duration</span>
+          <span>Full-Day Hourly Timeline · Past &amp; Expected on Smart Sports (CH 990001)</span>
+          <span class="muted hide-sm">Historical picks &amp; upcoming forecast by Director priority</span>
         </div>
 
         ${scheduleModel.hours.map((slot) => {
@@ -848,7 +856,11 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
                   ${slot.isCurrentHour ? '<span class="sched-now-tag">NOW</span>' : ''}
                 </div>
                 <div class="sched-off-air-cell">
-                  <span class="sched-off-air-label">Off-Air · No scheduled games</span>
+                  <span class="sched-off-air-label">${hasFilters
+                    ? 'No matching games'
+                    : slot.isPastHour
+                      ? 'Off-Air · No games aired'
+                      : 'Off-Air · No scheduled games'}</span>
                 </div>
               </div>
             `;
@@ -856,12 +868,20 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
 
           const liveIds = new Set(liveGames.map((g) => g.id));
           const remainingCurrentSegments = slot.isCurrentHour && liveGames.length > 0
-            ? slot.segments.filter((seg) => seg.endMs > nowMs && (!seg.game || !liveIds.has(seg.game.id)))
+            ? slot.segments.filter((seg) => seg.game && !liveIds.has(seg.game.id))
             : slot.segments;
           const renderedSegments = remainingCurrentSegments.some((seg) => seg.game)
             ? remainingCurrentSegments
             : [];
-          const hasSpanningNonLiveSeg = renderedSegments.some((seg) => seg.game && seg.startMs <= nowMs);
+          const hasEarlierCurrentSeg = renderedSegments.some((seg) => seg.game && seg.endMs <= nowMs);
+          const hasSpanningOrFutureSeg = renderedSegments.some((seg) => seg.game && seg.endMs > nowMs);
+          const currentSegLabel = hasEarlierCurrentSeg && hasSpanningOrFutureSeg
+            ? 'Earlier & later this hour'
+            : hasEarlierCurrentSeg
+              ? 'Earlier this hour'
+              : renderedSegments.some((seg) => seg.game && seg.startMs <= nowMs)
+                ? 'Also scheduled this hour'
+                : 'Later this hour';
           const gameSegCount = renderedSegments.filter((s) => s.game).length;
           const isExpanded = state.expandedScheduleHour === slot.slotIndex;
           const visibleBackups = isExpanded ? slot.backups : slot.backups.slice(0, 3);
@@ -897,7 +917,7 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
 
                 ${renderedSegments.length > 0 ? `
                   ${slot.isCurrentHour && liveGames.length > 0
-                    ? `<div class="sched-later-label muted">${hasSpanningNonLiveSeg ? 'Also scheduled this hour' : 'Later this hour'}</div>`
+                    ? `<div class="sched-later-label muted">${esc(currentSegLabel)}</div>`
                     : ''}
                   <div class="sched-segments">
                     ${renderedSegments.map((seg) => {
@@ -911,28 +931,34 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
                       }
                       const g = seg.game;
                       const stream = getActiveStream(g, state.selectedStreamByGame);
+                      const isPastSeg = Boolean(seg.isPast || slot.isPastHour || g.state === 'post');
                       const isCurrentlyActive = Boolean(active && active.id === g.id);
-                      const isLiveInSeg = Boolean(isCurrentlyActive && seg.startMs <= nowMs && nowMs < seg.endMs);
+                      const isLiveInSeg = Boolean(!isPastSeg && isCurrentlyActive && seg.startMs <= nowMs && nowMs < seg.endMs);
                       const isSubHour = gameSegCount > 1 || seg.startMs > slot.hourStartMs || seg.endMs < slot.hourEndMs;
                       const windowText = seg.gameStartMs && seg.gameEndMs
                         ? `${formatClockTime(seg.gameStartMs)} – ${formatClockTime(seg.gameEndMs)}`
                         : g.clock;
                       const segTimeText = `${formatClockTime(seg.startMs)} – ${formatClockTime(seg.endMs)}`;
-                      const canWatch = g.state === 'in' || g.state === 'pre';
+                      const canWatch = !isPastSeg && (g.state === 'in' || g.state === 'pre');
 
                       return `
-                        <div class="sched-pick ${isLiveInSeg ? 'is-live-now' : ''} ${g.isFavorite ? 'is-fav' : ''}">
+                        <div class="sched-pick ${isLiveInSeg ? 'is-live-now' : ''} ${isPastSeg ? 'is-past-pick' : ''} ${g.isFavorite ? 'is-fav' : ''}">
                           <div class="sched-pick-main">
                             <div class="sched-pick-badges">
                               ${isLiveInSeg
                                 ? '<span class="pill pill-error sched-status-pill"><span class="dot dot-error live-dot"></span>On Air Now</span>'
-                                : !seg.isChannelPick
-                                  ? `<span class="badge pill-muted sched-status-pill">${isSubHour ? esc(segTimeText) : 'Scheduled (Alt)'}</span>`
-                                  : isSubHour
-                                    ? `<span class="badge tint-primary sched-status-pill">${esc(segTimeText)}</span>`
-                                    : '<span class="badge tint-success sched-status-pill">Expected</span>'}
+                                : isPastSeg
+                                  ? (!seg.isChannelPick
+                                    ? `<span class="badge pill-muted sched-status-pill">${isSubHour ? `${esc(segTimeText)} · Alt` : 'Played (Alt)'}</span>`
+                                    : `<span class="badge sched-past-pill sched-status-pill">${isSubHour ? `${esc(segTimeText)} · Would Have Played` : 'Would Have Played'}</span>`)
+                                  : !seg.isChannelPick
+                                    ? `<span class="badge pill-muted sched-status-pill">${isSubHour ? esc(segTimeText) : 'Scheduled (Alt)'}</span>`
+                                    : isSubHour
+                                      ? `<span class="badge tint-primary sched-status-pill">${esc(segTimeText)}</span>`
+                                      : '<span class="badge tint-success sched-status-pill">Expected</span>'}
                               ${sportBadge(g.sport)}
                               <span class="mono sched-pts-pill">${g.total} pts</span>
+                              ${g.state === 'post' ? `<span class="badge pill-muted sched-status-pill">${esc(g.clock || 'Final')}</span>` : ''}
                               ${g.isFavorite ? `<span class="text-warning" title="${esc(g.favLabel)}">★</span>` : ''}
                             </div>
 
@@ -969,7 +995,7 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
 
                 ${slot.backups.length > 0 ? `
                   <div class="sched-backups">
-                    <span class="sched-backups-label muted">Also playing (${slot.backups.length}):</span>
+                    <span class="sched-backups-label muted">${slot.isPastHour ? 'Also played' : 'Also playing'} (${slot.backups.length}):</span>
                     <div class="sched-backup-chips">
                       ${visibleBackups.map((b) => `
                         <button data-xray="${esc(b.id)}" type="button" class="sched-backup-chip" title="Inspect ${esc(b.name)} (${b.total} pts)">
@@ -1019,25 +1045,30 @@ function renderSportsurgeList(vm, universe) {
   let sportCountGames = [];
 
   if (isScheduleView) {
+    const activeIds = new Set(vm.games.map((g) => g.id));
+    const schedulePool = [
+      ...vm.games,
+      ...(vm.completedGames || []).filter((g) => !activeIds.has(g.id))
+    ];
     const hasUiFilter = state.sportFilter !== 'all' || state.streamFilter !== 'all' || Boolean(state.search.trim());
-    const filteredForSchedule = filterUniverse(vm.games, {
+    const filteredForSchedule = filterUniverse(schedulePool, {
       ...baseFilterState,
       dayFilter: 'all'
     }, nowMs);
     const visibleGameIds = hasUiFilter ? filteredForSchedule.map((g) => g.id) : null;
-    const unfilteredScheduleDays = getScheduleDays(vm.games, nowMs);
+    const unfilteredScheduleDays = getScheduleDays(schedulePool, nowMs);
     const activeDayKey = unfilteredScheduleDays.some((d) => d.key === state.scheduleDayKey)
       ? state.scheduleDayKey
       : (unfilteredScheduleDays[0]?.key || getLocalDayKey(nowMs));
-    scheduleDays = getScheduleDays(hasUiFilter ? filteredForSchedule : vm.games, nowMs);
-    scheduleModel = buildHourlySchedule(vm.games, {
+    scheduleDays = getScheduleDays(hasUiFilter ? filteredForSchedule : schedulePool, nowMs);
+    scheduleModel = buildHourlySchedule(schedulePool, {
       dayKey: activeDayKey,
       nowMs,
       activeGameId: vm.active?.id || null,
       pinnedGameId: vm.pinnedGameId || null,
       visibleGameIds
     });
-    const dayBaseline = buildHourlySchedule(vm.games, {
+    const dayBaseline = buildHourlySchedule(schedulePool, {
       dayKey: activeDayKey,
       nowMs,
       activeGameId: vm.active?.id || null,
@@ -1353,7 +1384,12 @@ function ensureLayout() {
 function render() {
   ensureLayout();
   const vm = getViewModel();
-  if (!vm.tier2Active && isTier2Sport(state.sportFilter) && countGamesBySport(vm.games, state.sportFilter) === 0) {
+  if (
+    !vm.tier2Active
+    && isTier2Sport(state.sportFilter)
+    && countGamesBySport(vm.games, state.sportFilter) === 0
+    && countGamesBySport(vm.completedGames || [], state.sportFilter) === 0
+  ) {
     state.sportFilter = 'all';
   }
   const filterState = {

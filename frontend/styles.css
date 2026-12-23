@@ -1888,7 +1888,18 @@ button, input, select {
 }
 
 .sched-hour.is-past:not(.is-now) {
-  opacity: 0.68;
+  opacity: 0.84;
+}
+
+.sched-pick.is-past-pick {
+  background: color-mix(in srgb, var(--sidebar) 70%, var(--content));
+  border-style: dashed;
+}
+
+.sched-past-pill {
+  background: color-mix(in srgb, var(--chart-3) 14%, transparent);
+  border-color: color-mix(in srgb, var(--chart-3) 38%, transparent);
+  color: var(--chart-3);
 }
 
 .sched-hour.is-now {

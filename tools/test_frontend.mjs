@@ -1249,4 +1249,65 @@ test('buildHourlySchedule projects full 24-hour day, mid-hour priority handoffs,
   assert.equal(filtHr14.segments[0].isChannelPick, true);
   assert.equal(filtHr14.segments[1].game.id, 'nba-late');
   assert.equal(filtHr14.segments[1].isChannelPick, false);
+
+  // Historical completed ('post') games populate earlier hours of Today with Would Have Played segments
+  const histGames = [
+    {
+      ...FIXTURE_GAMES[0],
+      id: 'hist-morning-nba',
+      sport: 'nba',
+      sportTier: 'prime',
+      state: 'post',
+      clock: 'Final',
+      startTime: isoAt(0, 8, 0), // 8:00 AM – 10:30 AM (150m)
+      total: 320
+    },
+    {
+      ...FIXTURE_GAMES[1],
+      id: 'hist-morning-cbb',
+      sport: 'cbb',
+      sportTier: 'prime',
+      state: 'post',
+      clock: 'Final',
+      startTime: isoAt(0, 8, 0), // 8:00 AM – 10:00 AM (120m)
+      total: 190
+    }
+  ];
+  const histSched = buildHourlySchedule([...games, ...histGames], { dayKey, nowMs, activeGameId: 'cbb-early' });
+  assert.equal(histSched.hours[8].isPastHour, true);
+  assert.equal(histSched.hours[8].segments.length, 1);
+  assert.equal(histSched.hours[8].segments[0].game.id, 'hist-morning-nba');
+  assert.equal(histSched.hours[8].segments[0].isPast, true);
+  assert.equal(histSched.hours[8].segments[0].isChannelPick, true);
+  assert.deepEqual(histSched.hours[8].backups.map((g) => g.id), ['hist-morning-cbb']);
+  // Completed games never spill into liveGames or future hours
+  assert.equal(histSched.hours[13].liveGames.some((g) => g.id === 'hist-morning-nba'), false);
+
+  // normalizeDirectorState keeps completedGames separate from active/upcoming games
+  const normVm = normalizeDirectorState({
+    available: true,
+    revision: 9,
+    status: 'off_air',
+    switchToken: '9:off_air',
+    topGames: [],
+    skippedGames: [],
+    upcomingGames: [],
+    completedGames: [
+      {
+        gameId: 'nba:hist-1',
+        sport: 'nba',
+        state: 'post',
+        shortName: 'DAL @ GS',
+        startTime: isoAt(0, 8, 0),
+        statusDetail: 'Final',
+        score: 210,
+        channelId: '18',
+        channelName: 'ESPN'
+      }
+    ]
+  }, nowMs);
+  assert.equal(normVm.games.length, 0);
+  assert.equal(normVm.completedGames.length, 1);
+  assert.equal(normVm.completedGames[0].state, 'post');
+  assert.equal(normVm.completedGames[0].gameProgress, 100);
 });

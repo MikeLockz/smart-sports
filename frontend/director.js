@@ -212,7 +212,7 @@ export function filterUniverse(games, state, nowMs = Date.now()) {
     return true;
   });
 
-  const stateOrder = { in: 0, pre: 1, upcoming: 2 };
+  const stateOrder = { in: 0, pre: 1, upcoming: 2, post: 3 };
   const strictPointsDay = dayFilter === 'today' || dayFilter === 'tomorrow' || dayFilter === 'week';
 
   list.sort((a, b) => {
@@ -269,6 +269,19 @@ export function getEstimatedGameWindow(game, nowMs = Date.now()) {
   if (Number.isFinite(parsedStart)) {
     let startMs = parsedStart;
     let endMs = parsedStart + durationMs;
+    if (game.state === 'post') {
+      const parsedEnd = game.endTime ? Date.parse(game.endTime) : NaN;
+      if (Number.isFinite(parsedEnd) && parsedEnd > startMs) {
+        endMs = Math.min(parsedEnd, nowMs);
+      } else {
+        endMs = Math.min(endMs, nowMs);
+      }
+      if (endMs <= startMs) {
+        endMs = Math.min(nowMs, startMs + 60000);
+        if (endMs <= startMs) return null;
+      }
+      return { startMs, endMs, durationMin };
+    }
     if (game.state === 'in') {
       const progress = typeof game.gameProgress === 'number' ? game.gameProgress : 0;
       if (progress > 0 && progress < 100) {
@@ -306,9 +319,9 @@ function compareDirectorPriority(a, b) {
   return String(a.id).localeCompare(String(b.id));
 }
 
-export function pickDirectorWinner(candidates, { pinnedGameId = null, applyBreakJump = false } = {}) {
+export function pickDirectorWinner(candidates, { pinnedGameId = null, applyBreakJump = false, ignoreSkipped = false } = {}) {
   if (!candidates || candidates.length === 0) return null;
-  const eligible = candidates.filter((g) => !g.isSkipped);
+  const eligible = ignoreSkipped ? candidates : candidates.filter((g) => !g.isSkipped);
   if (eligible.length === 0) return null;
 
   const nonBreak = applyBreakJump ? eligible.filter((g) => !g.inBreak) : eligible;
@@ -468,6 +481,8 @@ export function buildHourlySchedule(
       if (segEnd <= segStart) continue;
       const segActiveAll = overlappingAll.filter((it) => it.startMs <= segStart && it.endMs >= segEnd);
       const isLiveSegment = segStart <= nowMs && nowMs < segEnd;
+      const isPastSeg = segEnd <= nowMs;
+      const isHistoricalSeg = isPastHour || (isPastSeg && !segActiveAll.some((it) => it.game.state === 'in'));
 
       // Always compute the true Smart Sports channel winner from the unfiltered pool
       let channelWinnerItem = null;
@@ -476,15 +491,17 @@ export function buildHourlySchedule(
           channelWinnerItem = segActiveAll.find((it) => it.game.id === activeGameId) || null;
         }
         if (!channelWinnerItem) {
-          const breakApplies = isLiveSegment || segActiveAll.some((it) => {
+          const breakApplies = !isHistoricalSeg && (isLiveSegment || segActiveAll.some((it) => {
             if (!it.game.inBreak) return false;
             if (!it.game.resumeAt) return isCurrentHour && segStart >= nowMs;
             const resumeMs = Date.parse(it.game.resumeAt);
             return Number.isFinite(resumeMs) && segStart < resumeMs && segStart >= nowMs;
-          });
+          }));
           const winnerGame = pickDirectorWinner(
             segActiveAll.map((it) => it.game),
-            { pinnedGameId, applyBreakJump: breakApplies }
+            isHistoricalSeg
+              ? { pinnedGameId: null, applyBreakJump: false, ignoreSkipped: true }
+              : { pinnedGameId, applyBreakJump: breakApplies }
           );
           channelWinnerItem = winnerGame
             ? (segActiveAll.find((it) => it.game.id === winnerGame.id) || null)
@@ -514,12 +531,14 @@ export function buildHourlySchedule(
       const prevId = prev?.game ? prev.game.id : null;
       if (prev && prevId === winnerId && prev.isChannelPick === isChannelPick) {
         prev.endMs = segEnd;
+        prev.isPast = prev.endMs <= nowMs;
       } else {
         rawSegments.push({
           startMs: segStart,
           endMs: segEnd,
           game: displayItem ? displayItem.game : null,
           isChannelPick,
+          isPast: segEnd <= nowMs,
           gameStartMs: displayItem ? displayItem.startMs : null,
           gameEndMs: displayItem ? displayItem.endMs : null
         });
