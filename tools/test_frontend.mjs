@@ -1204,4 +1204,25 @@ test('buildHourlySchedule projects full 24-hour day, mid-hour priority handoffs,
   assert.equal(hr17.segments.length, 2);
   assert.equal(hr17.segments[0].game.id, 'nfl-broncos');
   assert.equal(hr17.segments[1].game, null);
+
+  // Skipped-only hours forecast Off-Air rather than surfacing a skipped game as on-air
+  const skippedSched = buildHourlySchedule(
+    [{ ...games[0], isSkipped: true }],
+    { dayKey, nowMs }
+  );
+  assert.equal(skippedSched.hours[13].segments.length, 0);
+  assert.equal(skippedSched.hours[13].primaryGame, null);
+
+  // Pinned lower-scoring game keeps precedence across later hours until it finishes
+  const pinnedSched = buildHourlySchedule(games, { dayKey, nowMs, pinnedGameId: 'cbb-early' });
+  assert.equal(pinnedSched.hours[14].segments[0].game.id, 'cbb-early');
+
+  // Filtering to NBA preserves true Smart Sports channel forecast (isChannelPick=false during Broncos takeover)
+  const filteredSched = buildHourlySchedule(games, { dayKey, nowMs, visibleGameIds: ['nba-late'] });
+  const filtHr14 = filteredSched.hours[14];
+  assert.equal(filtHr14.segments.length, 2);
+  assert.equal(filtHr14.segments[0].game.id, 'nba-late');
+  assert.equal(filtHr14.segments[0].isChannelPick, true);
+  assert.equal(filtHr14.segments[1].game.id, 'nba-late');
+  assert.equal(filtHr14.segments[1].isChannelPick, false);
 });

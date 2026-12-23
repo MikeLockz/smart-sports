@@ -165,8 +165,8 @@ export function filterGamesByDay(games, dayFilter = 'live', nowMs = Date.now()) 
       return g.state === 'in';
     }
     if (dayFilter === 'today') {
-      if (g.state === 'in') {
-        if (!g.startTime) return true;
+      if (g.state === 'in' || g.state === 'pre') {
+        if (!g.startTime) return g.state === 'in';
         const gKey = getLocalDayKey(g.startTime);
         return !gKey || gKey === todayKey || Date.parse(g.startTime) <= nowMs;
       }
@@ -179,8 +179,9 @@ export function filterGamesByDay(games, dayFilter = 'live', nowMs = Date.now()) 
     }
     if (dayFilter === 'week') {
       if (g.state === 'in') return true;
-      const startMs = getGameStartMs(g);
+      const startMs = getGameStartMs(g, nowMs);
       if (startMs === Number.MAX_SAFE_INTEGER) return false;
+      if (g.state === 'pre' && startMs <= nowMs) return true;
       return startMs >= todayStartMs && startMs < weekEndMs;
     }
     return true;
@@ -305,10 +306,24 @@ function compareDirectorPriority(a, b) {
   return String(a.id).localeCompare(String(b.id));
 }
 
-export function pickDirectorWinner(candidates) {
+export function pickDirectorWinner(candidates, { pinnedGameId = null, applyBreakJump = false } = {}) {
   if (!candidates || candidates.length === 0) return null;
-  const nonSkipped = candidates.filter((g) => !g.isSkipped);
-  let pool = nonSkipped.length > 0 ? nonSkipped : candidates;
+  const eligible = candidates.filter((g) => !g.isSkipped);
+  if (eligible.length === 0) return null;
+
+  const nonBreak = applyBreakJump ? eligible.filter((g) => !g.inBreak) : eligible;
+
+  if (pinnedGameId) {
+    const pinned = eligible.find((g) => g.id === pinnedGameId);
+    if (pinned) {
+      if (applyBreakJump && pinned.inBreak && nonBreak.length > 0) {
+        return pickDirectorWinner(nonBreak.filter((g) => g.id !== pinned.id), { applyBreakJump: false }) || pinned;
+      }
+      return pinned;
+    }
+  }
+
+  let pool = (applyBreakJump && nonBreak.length > 0) ? nonBreak : eligible;
   const hasPrime = pool.some((g) => g.sportTier !== 'tier2');
   if (hasPrime) {
     const nonGap = pool.filter((g) => !TIER2_GAP_FILLER_SPORTS.has(g.sport));
@@ -353,7 +368,16 @@ export function getScheduleDays(games, nowMs = Date.now(), numDays = 7) {
   return days;
 }
 
-export function buildHourlySchedule(games, { dayKey = null, nowMs = Date.now(), activeGameId = null } = {}) {
+export function buildHourlySchedule(
+  games,
+  {
+    dayKey = null,
+    nowMs = Date.now(),
+    activeGameId = null,
+    pinnedGameId = null,
+    visibleGameIds = null
+  } = {}
+) {
   const todayStart = getLocalDayStart(nowMs, 0);
   const todayKey = getLocalDayKey(todayStart);
   const targetStart = parseLocalDayKey(dayKey) || todayStart;
@@ -363,6 +387,7 @@ export function buildHourlySchedule(games, { dayKey = null, nowMs = Date.now(), 
   const day = targetStart.getDate();
   const dayStartMs = targetStart.getTime();
   const dayEndMs = new Date(year, month, day + 1, 0, 0, 0, 0).getTime();
+  const visibleSet = visibleGameIds ? new Set(visibleGameIds) : null;
 
   const items = [];
   for (const g of games) {
@@ -385,20 +410,26 @@ export function buildHourlySchedule(games, { dayKey = null, nowMs = Date.now(), 
   let activeHours = 0;
   let peakGame = null;
   let currentHour = -1;
+  let slotIndex = 0;
 
-  for (let h = 0; h < 24; h += 1) {
-    const hourStartMs = new Date(year, month, day, h, 0, 0, 0).getTime();
-    const hourEndMs = new Date(year, month, day, h + 1, 0, 0, 0).getTime();
+  for (let hourStartMs = dayStartMs; hourStartMs < dayEndMs; hourStartMs += 3600000) {
+    const hourEndMs = Math.min(dayEndMs, hourStartMs + 3600000);
+    const h = new Date(hourStartMs).getHours();
     const isCurrentHour = nowMs >= hourStartMs && nowMs < hourEndMs;
     const isPastHour = hourEndMs <= nowMs;
-    if (isCurrentHour) currentHour = h;
+    if (isCurrentHour) currentHour = slotIndex;
 
-    const overlapping = items
+    const overlappingAll = items
       .filter((it) => it.startMs < hourEndMs && it.endMs > hourStartMs)
       .sort((a, b) => compareDirectorPriority(a.game, b.game));
 
-    if (overlapping.length === 0) {
+    const overlappingVisible = visibleSet
+      ? overlappingAll.filter((it) => visibleSet.has(it.game.id))
+      : overlappingAll;
+
+    if (overlappingVisible.length === 0) {
       hours.push({
+        slotIndex,
         hour: h,
         hourStartMs,
         hourEndMs,
@@ -409,15 +440,23 @@ export function buildHourlySchedule(games, { dayKey = null, nowMs = Date.now(), 
         games: [],
         backups: []
       });
+      slotIndex += 1;
       continue;
     }
 
-    activeHours += 1;
-
     const boundSet = new Set([hourStartMs, hourEndMs]);
-    for (const it of overlapping) {
+    for (const it of overlappingAll) {
       if (it.startMs > hourStartMs && it.startMs < hourEndMs) boundSet.add(it.startMs);
       if (it.endMs > hourStartMs && it.endMs < hourEndMs) boundSet.add(it.endMs);
+      if (it.game.inBreak && it.game.resumeAt) {
+        const resumeMs = Date.parse(it.game.resumeAt);
+        if (Number.isFinite(resumeMs) && resumeMs > hourStartMs && resumeMs < hourEndMs) {
+          boundSet.add(resumeMs);
+        }
+      }
+    }
+    if (isCurrentHour && nowMs > hourStartMs && nowMs < hourEndMs) {
+      boundSet.add(nowMs);
     }
     const bounds = Array.from(boundSet).sort((a, b) => a - b);
 
@@ -426,44 +465,79 @@ export function buildHourlySchedule(games, { dayKey = null, nowMs = Date.now(), 
       const segStart = bounds[i];
       const segEnd = bounds[i + 1];
       if (segEnd <= segStart) continue;
-      const segActive = overlapping.filter((it) => it.startMs <= segStart && it.endMs >= segEnd);
-      let winnerItem = null;
-      if (segActive.length > 0) {
-        if (isCurrentHour && activeGameId && segStart <= nowMs && nowMs < segEnd) {
-          winnerItem = segActive.find((it) => it.game.id === activeGameId) || null;
+      const segActiveAll = overlappingAll.filter((it) => it.startMs <= segStart && it.endMs >= segEnd);
+      const isLiveSegment = segStart <= nowMs && nowMs < segEnd;
+
+      // Always compute the true Smart Sports channel winner from the unfiltered pool
+      let channelWinnerItem = null;
+      if (segActiveAll.length > 0) {
+        if (isLiveSegment && activeGameId) {
+          channelWinnerItem = segActiveAll.find((it) => it.game.id === activeGameId) || null;
         }
-        if (!winnerItem) {
-          const winnerGame = pickDirectorWinner(segActive.map((it) => it.game));
-          winnerItem = segActive.find((it) => it.game.id === winnerGame?.id) || segActive[0];
+        if (!channelWinnerItem) {
+          const breakApplies = isLiveSegment || segActiveAll.some((it) => {
+            if (!it.game.inBreak) return false;
+            if (!it.game.resumeAt) return isCurrentHour && segStart >= nowMs;
+            const resumeMs = Date.parse(it.game.resumeAt);
+            return Number.isFinite(resumeMs) && segStart < resumeMs && segStart >= nowMs;
+          });
+          const winnerGame = pickDirectorWinner(
+            segActiveAll.map((it) => it.game),
+            { pinnedGameId, applyBreakJump: breakApplies }
+          );
+          channelWinnerItem = winnerGame
+            ? (segActiveAll.find((it) => it.game.id === winnerGame.id) || null)
+            : null;
         }
       }
+
+      // If a UI filter is active, only display segments matching the filter while preserving true on-air status
+      let displayItem = channelWinnerItem;
+      let isChannelPick = Boolean(channelWinnerItem);
+      if (visibleSet) {
+        const segActiveVisible = segActiveAll.filter((it) => visibleSet.has(it.game.id));
+        if (channelWinnerItem && visibleSet.has(channelWinnerItem.game.id)) {
+          displayItem = channelWinnerItem;
+          isChannelPick = true;
+        } else if (segActiveVisible.length > 0) {
+          displayItem = segActiveVisible[0];
+          isChannelPick = false;
+        } else {
+          displayItem = null;
+          isChannelPick = false;
+        }
+      }
+
       const prev = rawSegments[rawSegments.length - 1];
-      const winnerId = winnerItem ? winnerItem.game.id : null;
+      const winnerId = displayItem ? displayItem.game.id : null;
       const prevId = prev?.game ? prev.game.id : null;
-      if (prev && prevId === winnerId) {
+      if (prev && prevId === winnerId && prev.isChannelPick === isChannelPick) {
         prev.endMs = segEnd;
       } else {
         rawSegments.push({
           startMs: segStart,
           endMs: segEnd,
-          game: winnerItem ? winnerItem.game : null,
-          gameStartMs: winnerItem ? winnerItem.startMs : null,
-          gameEndMs: winnerItem ? winnerItem.endMs : null
+          game: displayItem ? displayItem.game : null,
+          isChannelPick,
+          gameStartMs: displayItem ? displayItem.startMs : null,
+          gameEndMs: displayItem ? displayItem.endMs : null
         });
       }
     }
 
     const activeSegments = rawSegments.filter((s) => s.game !== null);
+    if (activeSegments.length > 0) activeHours += 1;
+
     const segmentWinnerIds = new Set(activeSegments.map((s) => s.game.id));
     const primaryGame = activeSegments.length > 0
       ? [...activeSegments].map((s) => s.game).sort(compareDirectorPriority)[0]
-      : overlapping[0].game;
+      : null;
 
     if (primaryGame && (!peakGame || compareDirectorPriority(primaryGame, peakGame) < 0)) {
       peakGame = primaryGame;
     }
 
-    const backups = overlapping
+    const backups = overlappingVisible
       .filter((it) => !segmentWinnerIds.has(it.game.id))
       .map((it) => ({
         ...it.game,
@@ -472,20 +546,22 @@ export function buildHourlySchedule(games, { dayKey = null, nowMs = Date.now(), 
       }));
 
     hours.push({
+      slotIndex,
       hour: h,
       hourStartMs,
       hourEndMs,
       isCurrentHour,
       isPastHour,
       primaryGame,
-      segments: rawSegments,
-      games: overlapping.map((it) => ({
+      segments: activeSegments.length > 0 ? rawSegments : [],
+      games: overlappingVisible.map((it) => ({
         ...it.game,
         windowStartMs: it.startMs,
         windowEndMs: it.endMs
       })),
       backups
     });
+    slotIndex += 1;
   }
 
   const weekday = targetStart.toLocaleDateString(undefined, { weekday: 'short' });
@@ -498,11 +574,15 @@ export function buildHourlySchedule(games, { dayKey = null, nowMs = Date.now(), 
       ? `Tomorrow · ${weekday}, ${dateLabel}`
       : `${weekday}, ${dateLabel}`;
 
+  const totalVisibleGames = visibleSet
+    ? items.filter((it) => visibleSet.has(it.game.id)).length
+    : items.length;
+
   return {
     dayKey: resolvedDayKey,
     dayLabel,
     isToday,
-    totalGames: items.length,
+    totalGames: totalVisibleGames,
     activeHours,
     peakGame,
     currentHour,

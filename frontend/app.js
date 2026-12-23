@@ -691,7 +691,7 @@ function formatClockTime(ms) {
   return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
-function renderScheduleView(vm, scheduleModel, scheduleDays) {
+function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now()) {
   const active = vm.active;
   const hasFilters = state.sportFilter !== 'all' || state.streamFilter !== 'all' || Boolean(state.search.trim());
   const peak = scheduleModel.peakGame;
@@ -757,7 +757,7 @@ function renderScheduleView(vm, scheduleModel, scheduleDays) {
           }
 
           const gameSegCount = slot.segments.filter((s) => s.game).length;
-          const isExpanded = state.expandedScheduleHour === slot.hour;
+          const isExpanded = state.expandedScheduleHour === slot.slotIndex;
           const visibleBackups = isExpanded ? slot.backups : slot.backups.slice(0, 3);
           const hiddenBackupCount = Math.max(0, slot.backups.length - visibleBackups.length);
 
@@ -782,23 +782,26 @@ function renderScheduleView(vm, scheduleModel, scheduleDays) {
                     }
                     const g = seg.game;
                     const stream = getActiveStream(g, state.selectedStreamByGame);
-                    const isOnAir = Boolean(active && active.id === g.id);
-                    const isLiveInSlot = isOnAir && slot.isCurrentHour;
+                    const isCurrentlyActive = Boolean(active && active.id === g.id);
+                    const isLiveInSeg = Boolean(isCurrentlyActive && seg.startMs <= nowMs && nowMs < seg.endMs);
                     const isSubHour = gameSegCount > 1 || seg.startMs > slot.hourStartMs || seg.endMs < slot.hourEndMs;
                     const windowText = seg.gameStartMs && seg.gameEndMs
                       ? `${formatClockTime(seg.gameStartMs)} – ${formatClockTime(seg.gameEndMs)}`
                       : g.clock;
                     const segTimeText = `${formatClockTime(seg.startMs)} – ${formatClockTime(seg.endMs)}`;
+                    const canWatch = g.state === 'in' || g.state === 'pre';
 
                     return `
-                      <div class="sched-pick ${isLiveInSlot ? 'is-live-now' : ''} ${g.isFavorite ? 'is-fav' : ''}">
+                      <div class="sched-pick ${isLiveInSeg ? 'is-live-now' : ''} ${g.isFavorite ? 'is-fav' : ''}">
                         <div class="sched-pick-main">
                           <div class="sched-pick-badges">
-                            ${isLiveInSlot
+                            ${isLiveInSeg
                               ? '<span class="pill pill-error sched-status-pill"><span class="dot dot-error live-dot"></span>On Air Now</span>'
-                              : isSubHour
-                                ? `<span class="badge tint-primary sched-status-pill">${esc(segTimeText)}</span>`
-                                : '<span class="badge tint-success sched-status-pill">Expected</span>'}
+                              : !seg.isChannelPick
+                                ? `<span class="badge pill-muted sched-status-pill">${isSubHour ? esc(segTimeText) : 'Scheduled (Alt)'}</span>`
+                                : isSubHour
+                                  ? `<span class="badge tint-primary sched-status-pill">${esc(segTimeText)}</span>`
+                                  : '<span class="badge tint-success sched-status-pill">Expected</span>'}
                             ${sportBadge(g.sport)}
                             <span class="mono sched-pts-pill">${g.total} pts</span>
                             ${g.isFavorite ? `<span class="text-warning" title="${esc(g.favLabel)}">★</span>` : ''}
@@ -822,9 +825,9 @@ function renderScheduleView(vm, scheduleModel, scheduleDays) {
 
                         <div class="sched-pick-actions">
                           <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary" title="Inspect Director score (${g.total} pts)">X-Ray</button>
-                          ${isOnAir
+                          ${isLiveInSeg
                             ? '<span class="badge tint-success">On Air</span>'
-                            : g.state === 'in'
+                            : canWatch && !isCurrentlyActive
                               ? `<button data-pin="${esc(g.id)}" type="button" class="btn btn-sm btn-primary">Watch</button>`
                               : ''}
                         </div>
@@ -845,9 +848,9 @@ function renderScheduleView(vm, scheduleModel, scheduleDays) {
                         </button>
                       `).join('')}
                       ${hiddenBackupCount > 0
-                        ? `<button data-sched-expand-hour="${slot.hour}" type="button" class="btn btn-sm btn-secondary sched-more-btn">+${hiddenBackupCount} more</button>`
+                        ? `<button data-sched-expand-hour="${slot.slotIndex}" type="button" class="btn btn-sm btn-secondary sched-more-btn">+${hiddenBackupCount} more</button>`
                         : isExpanded && slot.backups.length > 3
-                          ? `<button data-sched-expand-hour="${slot.hour}" type="button" class="btn btn-sm btn-secondary sched-more-btn">Show less</button>`
+                          ? `<button data-sched-expand-hour="${slot.slotIndex}" type="button" class="btn btn-sm btn-secondary sched-more-btn">Show less</button>`
                           : ''}
                     </div>
                   </div>
@@ -868,35 +871,46 @@ function renderSportsurgeList(vm, universe) {
     state.showFiltered = false;
   }
 
+  const nowMs = Date.now();
   const isScheduleView = state.dayFilter === 'schedule';
-  const liveCount = filterGamesByDay(vm.games, 'live').length;
-  const todayCount = filterGamesByDay(vm.games, 'today').length;
-  const tomorrowCount = filterGamesByDay(vm.games, 'tomorrow').length;
-  const weekCount = filterGamesByDay(vm.games, 'week').length;
+  const baseFilterState = {
+    ...state,
+    pinnedGameId: vm.pinnedGameId,
+    skippedIds: vm.skippedIds
+  };
+  const liveCount = filterUniverse(vm.games, { ...baseFilterState, dayFilter: 'live' }, nowMs).length;
+  const todayCount = filterUniverse(vm.games, { ...baseFilterState, dayFilter: 'today' }, nowMs).length;
+  const tomorrowCount = filterUniverse(vm.games, { ...baseFilterState, dayFilter: 'tomorrow' }, nowMs).length;
+  const weekCount = filterUniverse(vm.games, { ...baseFilterState, dayFilter: 'week' }, nowMs).length;
 
   let scheduleDays = [];
   let scheduleModel = null;
   let sportCountGames = [];
 
   if (isScheduleView) {
+    const hasUiFilter = state.sportFilter !== 'all' || state.streamFilter !== 'all' || Boolean(state.search.trim());
     const filteredForSchedule = filterUniverse(vm.games, {
-      ...state,
-      dayFilter: 'all',
-      pinnedGameId: vm.pinnedGameId,
-      skippedIds: vm.skippedIds
-    });
-    const unfilteredScheduleDays = getScheduleDays(vm.games);
+      ...baseFilterState,
+      dayFilter: 'all'
+    }, nowMs);
+    const visibleGameIds = hasUiFilter ? filteredForSchedule.map((g) => g.id) : null;
+    const unfilteredScheduleDays = getScheduleDays(vm.games, nowMs);
     const activeDayKey = unfilteredScheduleDays.some((d) => d.key === state.scheduleDayKey)
       ? state.scheduleDayKey
-      : (unfilteredScheduleDays[0]?.key || getLocalDayKey(Date.now()));
-    scheduleDays = getScheduleDays(filteredForSchedule);
-    scheduleModel = buildHourlySchedule(filteredForSchedule, {
+      : (unfilteredScheduleDays[0]?.key || getLocalDayKey(nowMs));
+    scheduleDays = getScheduleDays(hasUiFilter ? filteredForSchedule : vm.games, nowMs);
+    scheduleModel = buildHourlySchedule(vm.games, {
       dayKey: activeDayKey,
-      activeGameId: vm.active?.id || null
+      nowMs,
+      activeGameId: vm.active?.id || null,
+      pinnedGameId: vm.pinnedGameId || null,
+      visibleGameIds
     });
     const dayBaseline = buildHourlySchedule(vm.games, {
       dayKey: activeDayKey,
-      activeGameId: vm.active?.id || null
+      nowMs,
+      activeGameId: vm.active?.id || null,
+      pinnedGameId: vm.pinnedGameId || null
     });
     const dayGameById = new Map();
     for (const slot of dayBaseline.hours) {
@@ -906,7 +920,7 @@ function renderSportsurgeList(vm, universe) {
     }
     sportCountGames = Array.from(dayGameById.values());
   } else {
-    sportCountGames = filterGamesByDay(vm.games, state.dayFilter);
+    sportCountGames = filterGamesByDay(vm.games, state.dayFilter, nowMs);
   }
 
   const countHintText = isScheduleView
@@ -977,7 +991,7 @@ function renderSportsurgeList(vm, universe) {
       </div>
 
       ${isScheduleView
-        ? renderScheduleView(vm, scheduleModel, scheduleDays)
+        ? renderScheduleView(vm, scheduleModel, scheduleDays, nowMs)
         : `
           <div class="card match-table">
             <div class="match-head">
