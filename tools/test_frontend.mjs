@@ -1206,6 +1206,14 @@ test('buildHourlySchedule projects full 24-hour day, mid-hour priority handoffs,
   // Future hours do not carry liveGames
   assert.equal(multiLiveSched.hours[14].liveGames.length, 0);
 
+  // Active pregame game whose scheduled start is still in the future stays out of liveGames until kickoff
+  const preActiveSched = buildHourlySchedule(
+    [{ ...games[0], id: 'pre-soon', state: 'pre', startTime: isoAt(0, 13, 30), total: 200 }],
+    { dayKey, nowMs, activeGameId: 'pre-soon' }
+  );
+  assert.equal(preActiveSched.hours[13].liveGames.length, 0);
+  assert.equal(preActiveSched.hours[13].segments.some((s) => s.game?.id === 'pre-soon'), true);
+
   // 2 PM hour: NBA (240 pts) wins 2:00–2:30 PM, then NFL Broncos (420 pts) takes over 2:30–3:00 PM!
   const hr14 = sched.hours[14];
   assert.equal(hr14.segments.length, 2);

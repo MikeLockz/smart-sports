@@ -540,7 +540,10 @@ export function buildHourlySchedule(
 
     const liveGames = isCurrentHour
       ? overlappingVisible
-          .filter((it) => it.game.state === 'in' || (activeGameId && it.game.id === activeGameId))
+          .filter((it) => (
+            it.game.state === 'in'
+            || (activeGameId && it.game.id === activeGameId && it.startMs <= nowMs && it.endMs > nowMs)
+          ))
           .map((it) => ({
             ...it.game,
             windowStartMs: it.startMs,

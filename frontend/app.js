@@ -706,7 +706,9 @@ function renderScheduleLiveCard(vm, g, idx) {
           <div class="sched-pick-badges">
             <span class="mono muted sched-live-rank">#${idx + 1}</span>
             ${isOn
-              ? '<span class="pill pill-error sched-status-pill"><span class="dot dot-error live-dot"></span>On Air Now</span>'
+              ? (g.state === 'pre'
+                ? '<span class="pill pill-primary sched-status-pill"><span class="dot dot-primary live-dot"></span>Pregame · On Air</span>'
+                : '<span class="pill pill-error sched-status-pill"><span class="dot dot-error live-dot"></span>On Air Now</span>')
               : g.isSkipped
                 ? '<span class="badge pill-muted sched-status-pill">Skipped</span>'
                 : '<span class="badge tint-error sched-status-pill">Live Now</span>'}
@@ -853,9 +855,13 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
           }
 
           const liveIds = new Set(liveGames.map((g) => g.id));
-          const renderedSegments = slot.isCurrentHour && liveGames.length > 0
-            ? slot.segments.filter((seg) => seg.game && seg.startMs > nowMs && !liveIds.has(seg.game.id))
+          const remainingCurrentSegments = slot.isCurrentHour && liveGames.length > 0
+            ? slot.segments.filter((seg) => seg.endMs > nowMs && (!seg.game || !liveIds.has(seg.game.id)))
             : slot.segments;
+          const renderedSegments = remainingCurrentSegments.some((seg) => seg.game)
+            ? remainingCurrentSegments
+            : [];
+          const hasSpanningNonLiveSeg = renderedSegments.some((seg) => seg.game && seg.startMs <= nowMs);
           const gameSegCount = renderedSegments.filter((s) => s.game).length;
           const isExpanded = state.expandedScheduleHour === slot.slotIndex;
           const visibleBackups = isExpanded ? slot.backups : slot.backups.slice(0, 3);
@@ -891,7 +897,7 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
 
                 ${renderedSegments.length > 0 ? `
                   ${slot.isCurrentHour && liveGames.length > 0
-                    ? '<div class="sched-later-label muted">Later this hour</div>'
+                    ? `<div class="sched-later-label muted">${hasSpanningNonLiveSeg ? 'Also scheduled this hour' : 'Later this hour'}</div>`
                     : ''}
                   <div class="sched-segments">
                     ${renderedSegments.map((seg) => {
