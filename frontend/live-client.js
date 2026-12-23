@@ -422,10 +422,14 @@ export function createLiveSportsClient({
       if (etag) lastScheduleEtag = etag;
       const sched = await res.json();
       if (sched && (Array.isArray(sched.upcomingGames) || Array.isArray(sched.completedGames))) {
+        const incomingRev = typeof sched.scheduleRevision === 'number' ? sched.scheduleRevision : -1;
+        if (incomingRev >= 0 && lastScheduleRev >= 0 && incomingRev < lastScheduleRev) {
+          return;
+        }
         if (Array.isArray(sched.upcomingGames)) cachedScheduleUpcoming = sched.upcomingGames;
         if (Array.isArray(sched.completedGames)) cachedScheduleCompleted = sched.completedGames;
-        if (typeof sched.scheduleRevision === 'number') {
-          lastScheduleRev = sched.scheduleRevision;
+        if (incomingRev >= 0) {
+          lastScheduleRev = incomingRev;
         } else if (typeof targetRev === 'number' && targetRev > 0) {
           lastScheduleRev = targetRev;
         }

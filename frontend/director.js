@@ -319,9 +319,9 @@ function compareDirectorPriority(a, b) {
   return String(a.id).localeCompare(String(b.id));
 }
 
-export function pickDirectorWinner(candidates, { pinnedGameId = null, applyBreakJump = false } = {}) {
+export function pickDirectorWinner(candidates, { pinnedGameId = null, applyBreakJump = false, ignoreSkipped = false } = {}) {
   if (!candidates || candidates.length === 0) return null;
-  const eligible = candidates.filter((g) => !g.isSkipped);
+  const eligible = ignoreSkipped ? candidates : candidates.filter((g) => !g.isSkipped);
   if (eligible.length === 0) return null;
 
   const nonBreak = applyBreakJump ? eligible.filter((g) => !g.inBreak) : eligible;
@@ -481,6 +481,8 @@ export function buildHourlySchedule(
       if (segEnd <= segStart) continue;
       const segActiveAll = overlappingAll.filter((it) => it.startMs <= segStart && it.endMs >= segEnd);
       const isLiveSegment = segStart <= nowMs && nowMs < segEnd;
+      const isPastSeg = segEnd <= nowMs;
+      const isHistoricalSeg = isPastHour || (isPastSeg && !segActiveAll.some((it) => it.game.state === 'in'));
 
       // Always compute the true Smart Sports channel winner from the unfiltered pool
       let channelWinnerItem = null;
@@ -489,15 +491,17 @@ export function buildHourlySchedule(
           channelWinnerItem = segActiveAll.find((it) => it.game.id === activeGameId) || null;
         }
         if (!channelWinnerItem) {
-          const breakApplies = isLiveSegment || segActiveAll.some((it) => {
+          const breakApplies = !isHistoricalSeg && (isLiveSegment || segActiveAll.some((it) => {
             if (!it.game.inBreak) return false;
             if (!it.game.resumeAt) return isCurrentHour && segStart >= nowMs;
             const resumeMs = Date.parse(it.game.resumeAt);
             return Number.isFinite(resumeMs) && segStart < resumeMs && segStart >= nowMs;
-          });
+          }));
           const winnerGame = pickDirectorWinner(
             segActiveAll.map((it) => it.game),
-            { pinnedGameId, applyBreakJump: breakApplies }
+            isHistoricalSeg
+              ? { pinnedGameId: null, applyBreakJump: false, ignoreSkipped: true }
+              : { pinnedGameId, applyBreakJump: breakApplies }
           );
           channelWinnerItem = winnerGame
             ? (segActiveAll.find((it) => it.game.id === winnerGame.id) || null)

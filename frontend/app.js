@@ -384,9 +384,11 @@ function openXray(gameId) {
                 </div>
                 <div class="muted" style="margin-top:2px">${esc(s.note)}</div>
               </div>
-              ${multiStream
-                ? `<button data-xray-select="${esc(g.id)}|${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm shrink-0 ${isSel ? 'btn-primary' : ''}">${isSel ? 'Active' : 'Use'}</button>`
-                : '<span class="badge tint-primary shrink-0">Active</span>'}
+              ${g.state === 'post'
+                ? (isSel ? '<span class="badge pill-muted shrink-0">Primary</span>' : '')
+                : multiStream
+                  ? `<button data-xray-select="${esc(g.id)}|${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm shrink-0 ${isSel ? 'btn-primary' : ''}">${isSel ? 'Active' : 'Use'}</button>`
+                  : '<span class="badge tint-primary shrink-0">Active</span>'}
             </div>
           `;
         }).join('')}
@@ -854,7 +856,11 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
                   ${slot.isCurrentHour ? '<span class="sched-now-tag">NOW</span>' : ''}
                 </div>
                 <div class="sched-off-air-cell">
-                  <span class="sched-off-air-label">${slot.isPastHour ? 'Off-Air · No games aired' : 'Off-Air · No scheduled games'}</span>
+                  <span class="sched-off-air-label">${hasFilters
+                    ? 'No matching games'
+                    : slot.isPastHour
+                      ? 'Off-Air · No games aired'
+                      : 'Off-Air · No scheduled games'}</span>
                 </div>
               </div>
             `;
@@ -862,12 +868,20 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
 
           const liveIds = new Set(liveGames.map((g) => g.id));
           const remainingCurrentSegments = slot.isCurrentHour && liveGames.length > 0
-            ? slot.segments.filter((seg) => seg.endMs > nowMs && (!seg.game || !liveIds.has(seg.game.id)))
+            ? slot.segments.filter((seg) => seg.game && !liveIds.has(seg.game.id))
             : slot.segments;
           const renderedSegments = remainingCurrentSegments.some((seg) => seg.game)
             ? remainingCurrentSegments
             : [];
-          const hasSpanningNonLiveSeg = renderedSegments.some((seg) => seg.game && seg.startMs <= nowMs);
+          const hasEarlierCurrentSeg = renderedSegments.some((seg) => seg.game && seg.endMs <= nowMs);
+          const hasSpanningOrFutureSeg = renderedSegments.some((seg) => seg.game && seg.endMs > nowMs);
+          const currentSegLabel = hasEarlierCurrentSeg && hasSpanningOrFutureSeg
+            ? 'Earlier & later this hour'
+            : hasEarlierCurrentSeg
+              ? 'Earlier this hour'
+              : renderedSegments.some((seg) => seg.game && seg.startMs <= nowMs)
+                ? 'Also scheduled this hour'
+                : 'Later this hour';
           const gameSegCount = renderedSegments.filter((s) => s.game).length;
           const isExpanded = state.expandedScheduleHour === slot.slotIndex;
           const visibleBackups = isExpanded ? slot.backups : slot.backups.slice(0, 3);
@@ -903,7 +917,7 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
 
                 ${renderedSegments.length > 0 ? `
                   ${slot.isCurrentHour && liveGames.length > 0
-                    ? `<div class="sched-later-label muted">${hasSpanningNonLiveSeg ? 'Also scheduled this hour' : 'Later this hour'}</div>`
+                    ? `<div class="sched-later-label muted">${esc(currentSegLabel)}</div>`
                     : ''}
                   <div class="sched-segments">
                     ${renderedSegments.map((seg) => {
