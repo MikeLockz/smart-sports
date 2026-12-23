@@ -1103,12 +1103,13 @@ test('Live Now shows currently playing only, drops stale pregame, and Today/Tomo
     'live-darts'
   ]);
 
-  // UI omits the All day tab and All Sports sport-strip tab, defaulting to Live Now
+  // UI omits the All day tab and All Sports sport-strip tab, defaulting to Schedule
   const appJs = fs.readFileSync(new URL('../frontend/app.js', import.meta.url), 'utf8');
-  assert.match(appJs, /dayFilter:\s*'live'/);
+  assert.match(appJs, /dayFilter:\s*'schedule'/);
   assert.doesNotMatch(appJs, /\{\s*id:\s*'all',\s*label:\s*'All'\s*\}/);
   assert.match(appJs, /if \(s\.id === 'all'\) return false;/);
   assert.match(appJs, /id:\s*'schedule',\s*label:\s*'Schedule'/);
+  assert.match(appJs, /renderScheduleLiveCard/);
   assert.equal(filterGamesByDay(games, 'live', nowMs).length, 1);
 });
 
@@ -1183,12 +1184,27 @@ test('buildHourlySchedule projects full 24-hour day, mid-hour priority handoffs,
   assert.equal(sched.hours[4].segments.length, 0);
   assert.equal(sched.hours[4].primaryGame, null);
 
-  // 1 PM (current hour): Prime CBB wins over Tier 2 gap-filler PPV
+  // 1 PM (current hour): Prime CBB wins over Tier 2 gap-filler PPV and exposes liveGames in the current time block
   const hr13 = sched.hours[13];
   assert.equal(hr13.isCurrentHour, true);
   assert.equal(hr13.segments.length, 1);
   assert.equal(hr13.segments[0].game.id, 'cbb-early');
+  assert.deepEqual(hr13.liveGames.map((g) => g.id), ['cbb-early']);
   assert.deepEqual(hr13.backups.map((g) => g.id), ['ppv-gap']);
+
+  // Multiple live games (including skipped) all appear in current hour's liveGames (active first, non-skipped before skipped)
+  const multiLiveSched = buildHourlySchedule(
+    [
+      { ...games[0], id: 'live-a', state: 'in', total: 160, isSkipped: false },
+      { ...games[1], id: 'live-b', state: 'in', startTime: isoAt(0, 13, 0), total: 280, isSkipped: false },
+      { ...games[2], id: 'live-c', state: 'in', startTime: isoAt(0, 13, 0), total: 350, isSkipped: true }
+    ],
+    { dayKey, nowMs, activeGameId: 'live-a' }
+  );
+  assert.deepEqual(multiLiveSched.hours[13].liveGames.map((g) => g.id), ['live-a', 'live-b', 'live-c']);
+  assert.equal(multiLiveSched.hours[13].backups.length, 0);
+  // Future hours do not carry liveGames
+  assert.equal(multiLiveSched.hours[14].liveGames.length, 0);
 
   // 2 PM hour: NBA (240 pts) wins 2:00–2:30 PM, then NFL Broncos (420 pts) takes over 2:30–3:00 PM!
   const hr14 = sched.hours[14];

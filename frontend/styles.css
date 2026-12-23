@@ -2052,6 +2052,100 @@ button, input, select {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.sched-live-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sched-live-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.sched-live-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sched-live-card {
+  border-radius: 10px;
+  background: var(--content);
+  border: 1px solid var(--card-border);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.sched-live-card.is-fav {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--card-border));
+}
+
+.sched-live-card.is-live-now {
+  border-color: color-mix(in srgb, var(--error) 55%, var(--card-border));
+  background: color-mix(in srgb, var(--error) 5%, var(--content));
+}
+
+.sched-live-card.is-skipped {
+  opacity: 0.58;
+}
+
+.sched-live-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  .sched-live-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
+.sched-live-row:hover {
+  background: color-mix(in srgb, var(--fg) 3%, transparent);
+}
+
+.sched-live-rank {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.sched-live-status-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sched-live-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 110px;
+}
+
+.sched-live-expand {
+  border-top: 1px solid var(--card-border);
+}
+
+.sched-later-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-top: 2px;
 }
 
 .sched-backups {

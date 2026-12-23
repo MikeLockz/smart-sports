@@ -39,7 +39,7 @@ const state = {
   rawLiveState: null,
   liveModel: null,
   sportFilter: 'all',
-  dayFilter: 'live',
+  dayFilter: 'schedule',
   scheduleDayKey: null,
   expandedScheduleHour: null,
   search: '',
@@ -691,6 +691,100 @@ function formatClockTime(ms) {
   return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
+function renderScheduleLiveCard(vm, g, idx) {
+  const active = vm.active;
+  const isOn = Boolean(active && active.id === g.id);
+  const isPinned = Boolean(vm.pinnedGameId && vm.pinnedGameId === g.id);
+  const isExpanded = state.expandedRowId === g.id;
+  const stream = getActiveStream(g, state.selectedStreamByGame);
+  const multiStream = g.streams.length > 1;
+
+  return `
+    <div class="sched-live-card ${isOn ? 'is-live-now' : ''} ${g.isFavorite ? 'is-fav' : ''} ${g.isSkipped ? 'is-skipped' : ''}">
+      <div data-expand="${esc(g.id)}" class="sched-live-row">
+        <div class="sched-pick-main">
+          <div class="sched-pick-badges">
+            <span class="mono muted sched-live-rank">#${idx + 1}</span>
+            ${isOn
+              ? '<span class="pill pill-error sched-status-pill"><span class="dot dot-error live-dot"></span>On Air Now</span>'
+              : g.isSkipped
+                ? '<span class="badge pill-muted sched-status-pill">Skipped</span>'
+                : '<span class="badge tint-error sched-status-pill">Live Now</span>'}
+            ${isPinned ? '<span class="badge tint-primary sched-status-pill">Pinned</span>' : ''}
+            ${sportBadge(g.sport)}
+            <span class="mono sched-pts-pill">${g.total} pts</span>
+            ${g.isFavorite ? `<span class="text-warning" title="${esc(g.favLabel)}">★</span>` : ''}
+          </div>
+
+          <div class="sched-pick-title">
+            ${formatRowMatchup(g)}
+          </div>
+
+          <div class="sched-live-status-line">
+            <span>${statusChip(g)}</span>
+            ${g.state === 'in' ? `
+              <div class="sched-live-progress">
+                <div class="bar-track thin" style="flex:1"><div class="bar-fill" style="width:${g.gameProgress}%;background:var(--muted);opacity:0.65"></div></div>
+                <span class="mono muted" style="font-size:11px">${g.gameProgress}%</span>
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="sched-pick-meta muted">
+            <span class="sched-feed-inline">
+              <span class="dot ${stream.tier === 'raw' ? 'dot-warning' : 'dot-success'}"></span>
+              <span class="truncate">${esc(stream.name)}</span>
+              ${multiStream ? `<span>+${g.streams.length - 1} streams</span>` : ''}
+            </span>
+            ${g.note ? `<span>· ${esc(g.note)}</span>` : ''}
+            ${g.redditComments >= 1500 ? `<span>· 🔥 ${(g.redditComments / 1000).toFixed(1)}k Reddit</span>` : ''}
+          </div>
+        </div>
+
+        <div class="sched-pick-actions sched-live-actions">
+          ${multiStream
+            ? `<button data-expand="${esc(g.id)}" type="button" aria-expanded="${isExpanded}" class="btn btn-sm btn-content">${isExpanded ? 'Hide Streams' : `Streams (${g.streams.length})`}</button>`
+            : ''}
+          <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary" title="Inspect Director score (${g.total} pts)">X-Ray</button>
+          <button data-skip="${esc(g.id)}" type="button" class="btn btn-sm btn-danger-ghost">${g.isSkipped ? 'Undo Skip' : 'Skip'}</button>
+          ${isPinned
+            ? '<button data-action="unpin" type="button" class="btn btn-sm btn-secondary">Auto</button>'
+            : ''}
+          ${isOn
+            ? '<span class="badge tint-success">On Air</span>'
+            : `<button data-pin="${esc(g.id)}" type="button" class="btn btn-sm btn-primary">Watch</button>`}
+        </div>
+      </div>
+
+      ${isExpanded ? `
+        <div class="match-expand sched-live-expand">
+          <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+            <div class="muted fw-600">${multiStream ? `Stream Sources (${g.streams.length})` : 'Stream Source'}</div>
+            <div class="source-chips">
+              ${multiStream
+                ? g.streams.map((s) => {
+                    const isSel = s.id === stream.id;
+                    return `
+                      <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
+                        <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
+                        <span class="fw-600">${esc(s.name)}</span>
+                        <span style="opacity:0.8">· ${esc(s.quality)} · ${s.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>
+                      </button>
+                    `;
+                  }).join('')
+                : `<span class="badge tint-primary"><span class="dot dot-primary"></span>${esc(stream.name)} · ${esc(stream.quality)} · ${stream.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>`}
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+            <button data-skip="${esc(g.id)}" type="button" class="btn btn-danger-ghost">${g.isSkipped ? 'Undo Skip' : 'Skip Until Final'}</button>
+            ${!isOn ? `<button data-pin="${esc(g.id)}" type="button" class="btn btn-primary">Watch Here + Apple TV</button>` : ''}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
 function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now()) {
   const active = vm.active;
   const hasFilters = state.sportFilter !== 'all' || state.streamFilter !== 'all' || Boolean(state.search.trim());
@@ -735,14 +829,16 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
         ${scheduleModel.hours.map((slot) => {
           const hourLabel = formatHourLabel(slot.hour);
           const nowAnchor = slot.isCurrentHour ? 'id="sched-hour-now"' : '';
+          const liveGames = slot.isCurrentHour ? (slot.liveGames || []) : [];
+          const hasContent = slot.segments.length > 0 || liveGames.length > 0;
           const stateClasses = [
             'sched-hour',
-            slot.segments.length > 0 ? 'has-games' : 'is-off-air',
+            hasContent ? 'has-games' : 'is-off-air',
             slot.isCurrentHour ? 'is-now' : '',
             slot.isPastHour ? 'is-past' : ''
           ].filter(Boolean).join(' ');
 
-          if (slot.segments.length === 0) {
+          if (!hasContent) {
             return `
               <div ${nowAnchor} class="${stateClasses}">
                 <div class="sched-gutter">
@@ -756,7 +852,11 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
             `;
           }
 
-          const gameSegCount = slot.segments.filter((s) => s.game).length;
+          const liveIds = new Set(liveGames.map((g) => g.id));
+          const renderedSegments = slot.isCurrentHour && liveGames.length > 0
+            ? slot.segments.filter((seg) => seg.game && seg.startMs > nowMs && !liveIds.has(seg.game.id))
+            : slot.segments;
+          const gameSegCount = renderedSegments.filter((s) => s.game).length;
           const isExpanded = state.expandedScheduleHour === slot.slotIndex;
           const visibleBackups = isExpanded ? slot.backups : slot.backups.slice(0, 3);
           const hiddenBackupCount = Math.max(0, slot.backups.length - visibleBackups.length);
@@ -766,75 +866,100 @@ function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now())
               <div class="sched-gutter">
                 <span class="sched-hour-label mono">${esc(hourLabel)}</span>
                 ${slot.isCurrentHour ? '<span class="sched-now-tag">NOW</span>' : ''}
-                ${slot.games.length > 1 ? `<span class="sched-overlap-count muted">${slot.games.length} games</span>` : ''}
+                ${liveGames.length > 0
+                  ? `<span class="sched-overlap-count text-error fw-600">${liveGames.length} live</span>`
+                  : slot.games.length > 1
+                    ? `<span class="sched-overlap-count muted">${slot.games.length} games</span>`
+                    : ''}
               </div>
 
               <div class="sched-hour-body">
-                <div class="sched-segments">
-                  ${slot.segments.map((seg) => {
-                    if (!seg.game) {
+                ${liveGames.length > 0 ? `
+                  <div class="sched-live-group">
+                    <div class="sched-live-group-head">
+                      <span class="text-error fw-600" style="display:inline-flex;align-items:center;gap:6px">
+                        <span class="dot dot-error live-dot"></span>
+                        Live Now (${liveGames.length})
+                      </span>
+                      <span class="muted">Click any game to switch streams · Watch, Skip, or X-Ray</span>
+                    </div>
+                    <div class="sched-live-list">
+                      ${liveGames.map((g, idx) => renderScheduleLiveCard(vm, g, idx)).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+
+                ${renderedSegments.length > 0 ? `
+                  ${slot.isCurrentHour && liveGames.length > 0
+                    ? '<div class="sched-later-label muted">Later this hour</div>'
+                    : ''}
+                  <div class="sched-segments">
+                    ${renderedSegments.map((seg) => {
+                      if (!seg.game) {
+                        return `
+                          <div class="sched-gap-row">
+                            <span class="mono muted">${esc(formatClockTime(seg.startMs))} – ${esc(formatClockTime(seg.endMs))}</span>
+                            <span class="muted">Off-Air</span>
+                          </div>
+                        `;
+                      }
+                      const g = seg.game;
+                      const stream = getActiveStream(g, state.selectedStreamByGame);
+                      const isCurrentlyActive = Boolean(active && active.id === g.id);
+                      const isLiveInSeg = Boolean(isCurrentlyActive && seg.startMs <= nowMs && nowMs < seg.endMs);
+                      const isSubHour = gameSegCount > 1 || seg.startMs > slot.hourStartMs || seg.endMs < slot.hourEndMs;
+                      const windowText = seg.gameStartMs && seg.gameEndMs
+                        ? `${formatClockTime(seg.gameStartMs)} – ${formatClockTime(seg.gameEndMs)}`
+                        : g.clock;
+                      const segTimeText = `${formatClockTime(seg.startMs)} – ${formatClockTime(seg.endMs)}`;
+                      const canWatch = g.state === 'in' || g.state === 'pre';
+
                       return `
-                        <div class="sched-gap-row">
-                          <span class="mono muted">${esc(formatClockTime(seg.startMs))} – ${esc(formatClockTime(seg.endMs))}</span>
-                          <span class="muted">Off-Air</span>
+                        <div class="sched-pick ${isLiveInSeg ? 'is-live-now' : ''} ${g.isFavorite ? 'is-fav' : ''}">
+                          <div class="sched-pick-main">
+                            <div class="sched-pick-badges">
+                              ${isLiveInSeg
+                                ? '<span class="pill pill-error sched-status-pill"><span class="dot dot-error live-dot"></span>On Air Now</span>'
+                                : !seg.isChannelPick
+                                  ? `<span class="badge pill-muted sched-status-pill">${isSubHour ? esc(segTimeText) : 'Scheduled (Alt)'}</span>`
+                                  : isSubHour
+                                    ? `<span class="badge tint-primary sched-status-pill">${esc(segTimeText)}</span>`
+                                    : '<span class="badge tint-success sched-status-pill">Expected</span>'}
+                              ${sportBadge(g.sport)}
+                              <span class="mono sched-pts-pill">${g.total} pts</span>
+                              ${g.isFavorite ? `<span class="text-warning" title="${esc(g.favLabel)}">★</span>` : ''}
+                            </div>
+
+                            <div class="sched-pick-title">
+                              ${formatRowMatchup(g)}
+                            </div>
+
+                            <div class="sched-pick-meta muted">
+                              <span class="mono">${esc(windowText)}</span>
+                              <span>·</span>
+                              <span class="sched-feed-inline">
+                                <span class="dot ${stream.tier === 'raw' ? 'dot-warning' : 'dot-success'}"></span>
+                                <span class="truncate">${esc(stream.name)}</span>
+                                ${g.streams.length > 1 ? `<span>+${g.streams.length - 1}</span>` : ''}
+                              </span>
+                              ${g.note ? `<span class="hide-sm">· ${esc(g.note)}</span>` : ''}
+                            </div>
+                          </div>
+
+                          <div class="sched-pick-actions">
+                            <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary" title="Inspect Director score (${g.total} pts)">X-Ray</button>
+                            ${canWatch ? `<button data-skip="${esc(g.id)}" type="button" class="btn btn-sm btn-danger-ghost">${g.isSkipped ? 'Undo Skip' : 'Skip'}</button>` : ''}
+                            ${isLiveInSeg
+                              ? '<span class="badge tint-success">On Air</span>'
+                              : canWatch && !isCurrentlyActive
+                                ? `<button data-pin="${esc(g.id)}" type="button" class="btn btn-sm btn-primary">Watch</button>`
+                                : ''}
+                          </div>
                         </div>
                       `;
-                    }
-                    const g = seg.game;
-                    const stream = getActiveStream(g, state.selectedStreamByGame);
-                    const isCurrentlyActive = Boolean(active && active.id === g.id);
-                    const isLiveInSeg = Boolean(isCurrentlyActive && seg.startMs <= nowMs && nowMs < seg.endMs);
-                    const isSubHour = gameSegCount > 1 || seg.startMs > slot.hourStartMs || seg.endMs < slot.hourEndMs;
-                    const windowText = seg.gameStartMs && seg.gameEndMs
-                      ? `${formatClockTime(seg.gameStartMs)} – ${formatClockTime(seg.gameEndMs)}`
-                      : g.clock;
-                    const segTimeText = `${formatClockTime(seg.startMs)} – ${formatClockTime(seg.endMs)}`;
-                    const canWatch = g.state === 'in' || g.state === 'pre';
-
-                    return `
-                      <div class="sched-pick ${isLiveInSeg ? 'is-live-now' : ''} ${g.isFavorite ? 'is-fav' : ''}">
-                        <div class="sched-pick-main">
-                          <div class="sched-pick-badges">
-                            ${isLiveInSeg
-                              ? '<span class="pill pill-error sched-status-pill"><span class="dot dot-error live-dot"></span>On Air Now</span>'
-                              : !seg.isChannelPick
-                                ? `<span class="badge pill-muted sched-status-pill">${isSubHour ? esc(segTimeText) : 'Scheduled (Alt)'}</span>`
-                                : isSubHour
-                                  ? `<span class="badge tint-primary sched-status-pill">${esc(segTimeText)}</span>`
-                                  : '<span class="badge tint-success sched-status-pill">Expected</span>'}
-                            ${sportBadge(g.sport)}
-                            <span class="mono sched-pts-pill">${g.total} pts</span>
-                            ${g.isFavorite ? `<span class="text-warning" title="${esc(g.favLabel)}">★</span>` : ''}
-                          </div>
-
-                          <div class="sched-pick-title">
-                            ${formatRowMatchup(g)}
-                          </div>
-
-                          <div class="sched-pick-meta muted">
-                            <span class="mono">${esc(windowText)}</span>
-                            <span>·</span>
-                            <span class="sched-feed-inline">
-                              <span class="dot ${stream.tier === 'raw' ? 'dot-warning' : 'dot-success'}"></span>
-                              <span class="truncate">${esc(stream.name)}</span>
-                              ${g.streams.length > 1 ? `<span>+${g.streams.length - 1}</span>` : ''}
-                            </span>
-                            ${g.note ? `<span class="hide-sm">· ${esc(g.note)}</span>` : ''}
-                          </div>
-                        </div>
-
-                        <div class="sched-pick-actions">
-                          <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary" title="Inspect Director score (${g.total} pts)">X-Ray</button>
-                          ${isLiveInSeg
-                            ? '<span class="badge tint-success">On Air</span>'
-                            : canWatch && !isCurrentlyActive
-                              ? `<button data-pin="${esc(g.id)}" type="button" class="btn btn-sm btn-primary">Watch</button>`
-                              : ''}
-                        </div>
-                      </div>
-                    `;
-                  }).join('')}
-                </div>
+                    }).join('')}
+                  </div>
+                ` : ''}
 
                 ${slot.backups.length > 0 ? `
                   <div class="sched-backups">
@@ -956,11 +1081,11 @@ function renderSportsurgeList(vm, universe) {
 
       <div class="day-strip" role="tablist" aria-label="Filter by time window">
         ${[
+          { id: 'schedule', label: 'Schedule', count: null },
           { id: 'live', label: 'Live Now', count: liveCount },
           { id: 'today', label: 'Today', count: todayCount },
           { id: 'tomorrow', label: 'Tomorrow', count: tomorrowCount },
-          { id: 'week', label: 'Week', count: weekCount },
-          { id: 'schedule', label: 'Schedule', count: null }
+          { id: 'week', label: 'Week', count: weekCount }
         ].map((d) => {
           const selected = state.dayFilter === d.id;
           return `
@@ -1173,7 +1298,7 @@ function applyStyle(style, { persist = true, syncUrl = false, track = false } = 
     state.sortBy = 'priority';
     state.expandedRowId = null;
   } else if (state.dayFilter === 'all') {
-    state.dayFilter = 'live';
+    state.dayFilter = 'schedule';
   }
   document.documentElement.setAttribute('data-style', next);
   const btn = document.getElementById('btn-style');
