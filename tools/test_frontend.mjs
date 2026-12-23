@@ -2,7 +2,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import { SPORTS, isTier2Sport } from '../frontend/sports-meta.js';
-import { calcTotal, evaluateDirector, filterUniverse, countLiveBySport, countGamesBySport, getQuickFlipGames } from '../frontend/director.js';
+import {
+  calcTotal,
+  evaluateDirector,
+  filterUniverse,
+  filterGamesByDay,
+  countLiveBySport,
+  countGamesBySport,
+  getQuickFlipGames,
+  isStalePregameGame,
+  getLocalDayKey,
+  getScheduleDays,
+  buildHourlySchedule
+} from '../frontend/director.js';
 import {
   SMART_SPORTS_CHANNEL_ID,
   MAX_RECONNECT_ATTEMPTS,
@@ -857,8 +869,11 @@ test('day filters, soonest sorting, quick-flip ticker, and split schedule SSE me
   const tomorrowOnly = filterUniverse(games, baseState({ dayFilter: 'tomorrow' }), nowMs);
   assert.deepEqual(tomorrowOnly.map((g) => g.id), ['up-tomorrow']);
 
+  const weekByPriority = filterUniverse(games, baseState({ dayFilter: 'week', sortBy: 'priority' }), nowMs);
+  assert.deepEqual(weekByPriority.map((g) => g.id), ['up-week', 'up-tomorrow', 'live-1', 'up-today']);
+
   const weekSoonest = filterUniverse(games, baseState({ dayFilter: 'week', sortBy: 'soonest' }), nowMs);
-  assert.deepEqual(weekSoonest.map((g) => g.id), ['up-today', 'up-tomorrow', 'up-week']);
+  assert.deepEqual(weekSoonest.map((g) => g.id), ['live-1', 'up-today', 'up-tomorrow', 'up-week']);
 
   const quick = getQuickFlipGames(games, baseState(), 4);
   assert.equal(quick.length, 1);
@@ -986,4 +1001,228 @@ test('/debug config model normalizes Tier 1, Tier 2, favorite teams, conference 
   assert.match(debugHtml, /\/debug\.js/);
   assert.match(nginxConf, /location = \/debug \{/);
   assert.match(nginxConf, /\/api\/sports\/state\$is_args\$args/);
+});
+
+test('Live Now shows currently playing only, drops stale pregame, and Today/Tomorrow/Week sort strictly by points rank', () => {
+  const now = new Date(2026, 11, 23, 10, 0, 0, 0);
+  const nowMs = now.getTime();
+  const isoAt = (dayOffset, hour, min = 0) => new Date(2026, 11, 23 + dayOffset, hour, min, 0, 0).toISOString();
+
+  const games = [
+    {
+      ...FIXTURE_GAMES[0],
+      id: 'live-darts',
+      sport: 'ppv',
+      sportTier: 'tier2',
+      state: 'in',
+      startTime: isoAt(0, 9, 0),
+      total: 21
+    },
+    {
+      ...FIXTURE_GAMES[2],
+      id: 'stale-nascar',
+      sport: 'motorsport',
+      sportTier: 'tier2',
+      state: 'pre',
+      clock: '11/6 - 7:30 PM EST',
+      startTime: new Date(2026, 10, 6, 17, 30, 0, 0).toISOString(),
+      total: 25
+    },
+    {
+      ...FIXTURE_GAMES[1],
+      id: 'fresh-pregame-today',
+      sport: 'cbb',
+      sportTier: 'prime',
+      state: 'pre',
+      clock: '10:10 AM',
+      startTime: isoAt(0, 10, 10),
+      total: 180
+    },
+    {
+      ...FIXTURE_GAMES[0],
+      id: 'today-high-pts',
+      sport: 'nfl',
+      sportTier: 'prime',
+      state: 'upcoming',
+      startTime: isoAt(0, 18, 0),
+      total: 420
+    },
+    {
+      ...FIXTURE_GAMES[1],
+      id: 'tomorrow-top',
+      sport: 'nba',
+      sportTier: 'prime',
+      state: 'upcoming',
+      startTime: isoAt(1, 20, 0),
+      total: 390
+    },
+    {
+      ...FIXTURE_GAMES[3],
+      id: 'tomorrow-low',
+      sport: 'cbb',
+      sportTier: 'prime',
+      state: 'upcoming',
+      startTime: isoAt(1, 14, 0),
+      total: 95
+    },
+    {
+      ...FIXTURE_GAMES[0],
+      id: 'week-crown',
+      sport: 'nfl',
+      sportTier: 'prime',
+      state: 'upcoming',
+      startTime: isoAt(3, 14, 30),
+      total: 460
+    }
+  ];
+
+  // Stale NASCAR pregame from 46 days ago is rejected everywhere
+  assert.equal(isStalePregameGame(games[1], nowMs), true);
+  assert.equal(isStalePregameGame(games[2], nowMs), false);
+
+  // Live Now shows currently playing ('in') ONLY — no pregame, no stale NASCAR, no upcoming
+  const live = filterUniverse(games, baseState({ dayFilter: 'live' }), nowMs);
+  assert.deepEqual(live.map((g) => g.id), ['live-darts']);
+
+  // Today includes all sports playing today sorted strictly by points rank (420 -> 180 -> 21)
+  const today = filterUniverse(games, baseState({ dayFilter: 'today' }), nowMs);
+  assert.deepEqual(today.map((g) => g.id), ['today-high-pts', 'fresh-pregame-today', 'live-darts']);
+
+  // Tomorrow sorts strictly by points rank (390 -> 95), not chronological
+  const tomorrow = filterUniverse(games, baseState({ dayFilter: 'tomorrow' }), nowMs);
+  assert.deepEqual(tomorrow.map((g) => g.id), ['tomorrow-top', 'tomorrow-low']);
+
+  // Week includes all 7-day games sorted strictly by points rank, excluding stale pregame
+  const week = filterUniverse(games, baseState({ dayFilter: 'week' }), nowMs);
+  assert.deepEqual(week.map((g) => g.id), [
+    'week-crown',
+    'today-high-pts',
+    'tomorrow-top',
+    'fresh-pregame-today',
+    'tomorrow-low',
+    'live-darts'
+  ]);
+
+  // UI omits the All day tab and All Sports sport-strip tab, defaulting to Live Now
+  const appJs = fs.readFileSync(new URL('../frontend/app.js', import.meta.url), 'utf8');
+  assert.match(appJs, /dayFilter:\s*'live'/);
+  assert.doesNotMatch(appJs, /\{\s*id:\s*'all',\s*label:\s*'All'\s*\}/);
+  assert.match(appJs, /if \(s\.id === 'all'\) return false;/);
+  assert.match(appJs, /id:\s*'schedule',\s*label:\s*'Schedule'/);
+  assert.equal(filterGamesByDay(games, 'live', nowMs).length, 1);
+});
+
+test('buildHourlySchedule projects full 24-hour day, mid-hour priority handoffs, and backup games', () => {
+  const now = new Date(2026, 11, 25, 13, 15, 0, 0);
+  const nowMs = now.getTime();
+  const dayKey = getLocalDayKey(now);
+  const isoAt = (dayOffset, hour, min = 0) => new Date(2026, 11, 25 + dayOffset, hour, min, 0, 0).toISOString();
+
+  const games = [
+    {
+      ...FIXTURE_GAMES[1],
+      id: 'cbb-early',
+      sport: 'cbb',
+      sportTier: 'prime',
+      state: 'in',
+      startTime: isoAt(0, 13, 0), // 1:00 PM – 3:00 PM (120m)
+      gameProgress: 10,
+      total: 160
+    },
+    {
+      ...FIXTURE_GAMES[0],
+      id: 'nfl-broncos',
+      sport: 'nfl',
+      sportTier: 'prime',
+      state: 'upcoming',
+      startTime: isoAt(0, 14, 30), // 2:30 PM – 5:45 PM (195m)
+      total: 420
+    },
+    {
+      ...FIXTURE_GAMES[2],
+      id: 'nba-late',
+      sport: 'nba',
+      sportTier: 'prime',
+      state: 'upcoming',
+      startTime: isoAt(0, 14, 0), // 2:00 PM – 4:30 PM (150m)
+      total: 240
+    },
+    {
+      ...FIXTURE_GAMES[3],
+      id: 'ppv-gap',
+      sport: 'ppv',
+      sportTier: 'tier2',
+      state: 'upcoming',
+      startTime: isoAt(0, 13, 0),
+      total: 300 // Gap-filler loses to live Prime sport
+    },
+    {
+      ...FIXTURE_GAMES[3],
+      id: 'tomorrow-game',
+      sport: 'nhl',
+      sportTier: 'prime',
+      state: 'upcoming',
+      startTime: isoAt(1, 19, 0),
+      total: 200
+    }
+  ];
+
+  const days = getScheduleDays(games, nowMs, 7);
+  assert.equal(days.length, 7);
+  assert.equal(days[0].key, dayKey);
+  assert.equal(days[0].count, 4);
+  assert.equal(days[1].count, 1);
+
+  const sched = buildHourlySchedule(games, { dayKey, nowMs, activeGameId: 'cbb-early' });
+  assert.equal(sched.hours.length, 24);
+  assert.equal(sched.isToday, true);
+  assert.equal(sched.currentHour, 13);
+  assert.equal(sched.peakGame.id, 'nfl-broncos');
+
+  // 4 AM is Off-Air
+  assert.equal(sched.hours[4].segments.length, 0);
+  assert.equal(sched.hours[4].primaryGame, null);
+
+  // 1 PM (current hour): Prime CBB wins over Tier 2 gap-filler PPV
+  const hr13 = sched.hours[13];
+  assert.equal(hr13.isCurrentHour, true);
+  assert.equal(hr13.segments.length, 1);
+  assert.equal(hr13.segments[0].game.id, 'cbb-early');
+  assert.deepEqual(hr13.backups.map((g) => g.id), ['ppv-gap']);
+
+  // 2 PM hour: NBA (240 pts) wins 2:00–2:30 PM, then NFL Broncos (420 pts) takes over 2:30–3:00 PM!
+  const hr14 = sched.hours[14];
+  assert.equal(hr14.segments.length, 2);
+  assert.equal(hr14.segments[0].game.id, 'nba-late');
+  assert.equal(hr14.segments[1].game.id, 'nfl-broncos');
+  assert.equal(new Date(hr14.segments[1].startMs).getMinutes(), 30);
+  assert.equal(hr14.primaryGame.id, 'nfl-broncos');
+  assert.ok(hr14.backups.some((g) => g.id === 'cbb-early'));
+
+  // 5 PM hour: Broncos end at 5:45 PM, leaving 5:45–6:00 PM Off-Air
+  const hr17 = sched.hours[17];
+  assert.equal(hr17.segments.length, 2);
+  assert.equal(hr17.segments[0].game.id, 'nfl-broncos');
+  assert.equal(hr17.segments[1].game, null);
+
+  // Skipped-only hours forecast Off-Air rather than surfacing a skipped game as on-air
+  const skippedSched = buildHourlySchedule(
+    [{ ...games[0], isSkipped: true }],
+    { dayKey, nowMs }
+  );
+  assert.equal(skippedSched.hours[13].segments.length, 0);
+  assert.equal(skippedSched.hours[13].primaryGame, null);
+
+  // Pinned lower-scoring game keeps precedence across later hours until it finishes
+  const pinnedSched = buildHourlySchedule(games, { dayKey, nowMs, pinnedGameId: 'cbb-early' });
+  assert.equal(pinnedSched.hours[14].segments[0].game.id, 'cbb-early');
+
+  // Filtering to NBA preserves true Smart Sports channel forecast (isChannelPick=false during Broncos takeover)
+  const filteredSched = buildHourlySchedule(games, { dayKey, nowMs, visibleGameIds: ['nba-late'] });
+  const filtHr14 = filteredSched.hours[14];
+  assert.equal(filtHr14.segments.length, 2);
+  assert.equal(filtHr14.segments[0].game.id, 'nba-late');
+  assert.equal(filtHr14.segments[0].isChannelPick, true);
+  assert.equal(filtHr14.segments[1].game.id, 'nba-late');
+  assert.equal(filtHr14.segments[1].isChannelPick, false);
 });

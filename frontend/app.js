@@ -1,5 +1,15 @@
 import { SPORTS, isTier2Sport } from './sports-meta.js';
-import { calcTotal, getActiveStream, filterUniverse, countGamesBySport, getQuickFlipGames } from './director.js';
+import {
+  calcTotal,
+  getActiveStream,
+  filterUniverse,
+  filterGamesByDay,
+  countGamesBySport,
+  getQuickFlipGames,
+  getLocalDayKey,
+  getScheduleDays,
+  buildHourlySchedule
+} from './director.js';
 import {
   createLiveSportsClient,
   normalizeDirectorState,
@@ -29,7 +39,9 @@ const state = {
   rawLiveState: null,
   liveModel: null,
   sportFilter: 'all',
-  dayFilter: 'all',
+  dayFilter: 'live',
+  scheduleDayKey: null,
+  expandedScheduleHour: null,
   search: '',
   sortBy: 'priority',
   streamFilter: 'all',
@@ -666,6 +678,192 @@ function renderBrainAndHistory(vm) {
   `;
 }
 
+function formatHourLabel(hour) {
+  const h = ((Number(hour) % 24) + 24) % 24;
+  if (h === 0) return '12 AM';
+  if (h < 12) return `${h} AM`;
+  if (h === 12) return '12 PM';
+  return `${h - 12} PM`;
+}
+
+function formatClockTime(ms) {
+  if (!Number.isFinite(ms)) return '';
+  return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+function renderScheduleView(vm, scheduleModel, scheduleDays, nowMs = Date.now()) {
+  const active = vm.active;
+  const hasFilters = state.sportFilter !== 'all' || state.streamFilter !== 'all' || Boolean(state.search.trim());
+  const peak = scheduleModel.peakGame;
+
+  return `
+    <div class="schedule-shell">
+      <div class="sched-day-bar" role="tablist" aria-label="Select schedule day">
+        ${scheduleDays.map((d) => {
+          const selected = d.key === scheduleModel.dayKey;
+          return `
+            <button data-sched-day="${esc(d.key)}" type="button" role="tab" aria-selected="${selected}" class="sched-day-btn ${selected ? 'active' : ''}">
+              <span class="sched-day-main">${esc(d.shortLabel)}</span>
+              <span class="sched-day-sub">${esc(d.dateLabel)}</span>
+              <span class="sched-day-count">${d.count}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="sched-summary">
+        <div class="sched-summary-info">
+          <strong class="sched-summary-date">${esc(scheduleModel.dayLabel)}</strong>
+          <span class="muted">·</span>
+          <span class="muted">${scheduleModel.totalGames} ${scheduleModel.totalGames === 1 ? 'game' : 'games'}</span>
+          <span class="muted">·</span>
+          <span class="muted">${scheduleModel.activeHours}h expected on air</span>
+          ${peak ? `<span class="muted hide-sm">· Top pick: <strong style="color:var(--fg)">${esc(peak.shortName || peak.name)}</strong> <span class="mono">(${peak.total} pts)</span></span>` : ''}
+          ${hasFilters ? '<button data-clear-filters="1" type="button" class="link-btn">Clear filters</button>' : ''}
+        </div>
+        ${scheduleModel.isToday && scheduleModel.currentHour >= 0
+          ? '<button data-scroll-now="1" type="button" class="btn btn-sm btn-secondary shrink-0">Jump to Now</button>'
+          : ''}
+      </div>
+
+      <div class="card schedule-timeline" role="region" aria-label="Full-day hourly schedule">
+        <div class="sched-timeline-head">
+          <span>Full-Day Hourly Forecast · Expected on Smart Sports (CH 990001)</span>
+          <span class="muted hide-sm">Ranked by Director priority &amp; estimated duration</span>
+        </div>
+
+        ${scheduleModel.hours.map((slot) => {
+          const hourLabel = formatHourLabel(slot.hour);
+          const nowAnchor = slot.isCurrentHour ? 'id="sched-hour-now"' : '';
+          const stateClasses = [
+            'sched-hour',
+            slot.segments.length > 0 ? 'has-games' : 'is-off-air',
+            slot.isCurrentHour ? 'is-now' : '',
+            slot.isPastHour ? 'is-past' : ''
+          ].filter(Boolean).join(' ');
+
+          if (slot.segments.length === 0) {
+            return `
+              <div ${nowAnchor} class="${stateClasses}">
+                <div class="sched-gutter">
+                  <span class="sched-hour-label mono">${esc(hourLabel)}</span>
+                  ${slot.isCurrentHour ? '<span class="sched-now-tag">NOW</span>' : ''}
+                </div>
+                <div class="sched-off-air-cell">
+                  <span class="sched-off-air-label">Off-Air · No scheduled games</span>
+                </div>
+              </div>
+            `;
+          }
+
+          const gameSegCount = slot.segments.filter((s) => s.game).length;
+          const isExpanded = state.expandedScheduleHour === slot.slotIndex;
+          const visibleBackups = isExpanded ? slot.backups : slot.backups.slice(0, 3);
+          const hiddenBackupCount = Math.max(0, slot.backups.length - visibleBackups.length);
+
+          return `
+            <div ${nowAnchor} class="${stateClasses}">
+              <div class="sched-gutter">
+                <span class="sched-hour-label mono">${esc(hourLabel)}</span>
+                ${slot.isCurrentHour ? '<span class="sched-now-tag">NOW</span>' : ''}
+                ${slot.games.length > 1 ? `<span class="sched-overlap-count muted">${slot.games.length} games</span>` : ''}
+              </div>
+
+              <div class="sched-hour-body">
+                <div class="sched-segments">
+                  ${slot.segments.map((seg) => {
+                    if (!seg.game) {
+                      return `
+                        <div class="sched-gap-row">
+                          <span class="mono muted">${esc(formatClockTime(seg.startMs))} – ${esc(formatClockTime(seg.endMs))}</span>
+                          <span class="muted">Off-Air</span>
+                        </div>
+                      `;
+                    }
+                    const g = seg.game;
+                    const stream = getActiveStream(g, state.selectedStreamByGame);
+                    const isCurrentlyActive = Boolean(active && active.id === g.id);
+                    const isLiveInSeg = Boolean(isCurrentlyActive && seg.startMs <= nowMs && nowMs < seg.endMs);
+                    const isSubHour = gameSegCount > 1 || seg.startMs > slot.hourStartMs || seg.endMs < slot.hourEndMs;
+                    const windowText = seg.gameStartMs && seg.gameEndMs
+                      ? `${formatClockTime(seg.gameStartMs)} – ${formatClockTime(seg.gameEndMs)}`
+                      : g.clock;
+                    const segTimeText = `${formatClockTime(seg.startMs)} – ${formatClockTime(seg.endMs)}`;
+                    const canWatch = g.state === 'in' || g.state === 'pre';
+
+                    return `
+                      <div class="sched-pick ${isLiveInSeg ? 'is-live-now' : ''} ${g.isFavorite ? 'is-fav' : ''}">
+                        <div class="sched-pick-main">
+                          <div class="sched-pick-badges">
+                            ${isLiveInSeg
+                              ? '<span class="pill pill-error sched-status-pill"><span class="dot dot-error live-dot"></span>On Air Now</span>'
+                              : !seg.isChannelPick
+                                ? `<span class="badge pill-muted sched-status-pill">${isSubHour ? esc(segTimeText) : 'Scheduled (Alt)'}</span>`
+                                : isSubHour
+                                  ? `<span class="badge tint-primary sched-status-pill">${esc(segTimeText)}</span>`
+                                  : '<span class="badge tint-success sched-status-pill">Expected</span>'}
+                            ${sportBadge(g.sport)}
+                            <span class="mono sched-pts-pill">${g.total} pts</span>
+                            ${g.isFavorite ? `<span class="text-warning" title="${esc(g.favLabel)}">★</span>` : ''}
+                          </div>
+
+                          <div class="sched-pick-title">
+                            ${formatRowMatchup(g)}
+                          </div>
+
+                          <div class="sched-pick-meta muted">
+                            <span class="mono">${esc(windowText)}</span>
+                            <span>·</span>
+                            <span class="sched-feed-inline">
+                              <span class="dot ${stream.tier === 'raw' ? 'dot-warning' : 'dot-success'}"></span>
+                              <span class="truncate">${esc(stream.name)}</span>
+                              ${g.streams.length > 1 ? `<span>+${g.streams.length - 1}</span>` : ''}
+                            </span>
+                            ${g.note ? `<span class="hide-sm">· ${esc(g.note)}</span>` : ''}
+                          </div>
+                        </div>
+
+                        <div class="sched-pick-actions">
+                          <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary" title="Inspect Director score (${g.total} pts)">X-Ray</button>
+                          ${isLiveInSeg
+                            ? '<span class="badge tint-success">On Air</span>'
+                            : canWatch && !isCurrentlyActive
+                              ? `<button data-pin="${esc(g.id)}" type="button" class="btn btn-sm btn-primary">Watch</button>`
+                              : ''}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+
+                ${slot.backups.length > 0 ? `
+                  <div class="sched-backups">
+                    <span class="sched-backups-label muted">Also playing (${slot.backups.length}):</span>
+                    <div class="sched-backup-chips">
+                      ${visibleBackups.map((b) => `
+                        <button data-xray="${esc(b.id)}" type="button" class="sched-backup-chip" title="Inspect ${esc(b.name)} (${b.total} pts)">
+                          ${sportBadge(b.sport)}
+                          <span class="truncate sched-backup-name">${esc(b.shortName || b.name)}</span>
+                          <span class="mono muted">${b.total}p</span>
+                        </button>
+                      `).join('')}
+                      ${hiddenBackupCount > 0
+                        ? `<button data-sched-expand-hour="${slot.slotIndex}" type="button" class="btn btn-sm btn-secondary sched-more-btn">+${hiddenBackupCount} more</button>`
+                        : isExpanded && slot.backups.length > 3
+                          ? `<button data-sched-expand-hour="${slot.slotIndex}" type="button" class="btn btn-sm btn-secondary sched-more-btn">Show less</button>`
+                          : ''}
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderSportsurgeList(vm, universe) {
   const active = vm.active;
   const hasFiltered = vm.filteredGames.length > 0;
@@ -673,22 +871,80 @@ function renderSportsurgeList(vm, universe) {
     state.showFiltered = false;
   }
 
+  const nowMs = Date.now();
+  const isScheduleView = state.dayFilter === 'schedule';
+  const baseFilterState = {
+    ...state,
+    pinnedGameId: vm.pinnedGameId,
+    skippedIds: vm.skippedIds
+  };
+  const liveCount = filterUniverse(vm.games, { ...baseFilterState, dayFilter: 'live' }, nowMs).length;
+  const todayCount = filterUniverse(vm.games, { ...baseFilterState, dayFilter: 'today' }, nowMs).length;
+  const tomorrowCount = filterUniverse(vm.games, { ...baseFilterState, dayFilter: 'tomorrow' }, nowMs).length;
+  const weekCount = filterUniverse(vm.games, { ...baseFilterState, dayFilter: 'week' }, nowMs).length;
+
+  let scheduleDays = [];
+  let scheduleModel = null;
+  let sportCountGames = [];
+
+  if (isScheduleView) {
+    const hasUiFilter = state.sportFilter !== 'all' || state.streamFilter !== 'all' || Boolean(state.search.trim());
+    const filteredForSchedule = filterUniverse(vm.games, {
+      ...baseFilterState,
+      dayFilter: 'all'
+    }, nowMs);
+    const visibleGameIds = hasUiFilter ? filteredForSchedule.map((g) => g.id) : null;
+    const unfilteredScheduleDays = getScheduleDays(vm.games, nowMs);
+    const activeDayKey = unfilteredScheduleDays.some((d) => d.key === state.scheduleDayKey)
+      ? state.scheduleDayKey
+      : (unfilteredScheduleDays[0]?.key || getLocalDayKey(nowMs));
+    scheduleDays = getScheduleDays(hasUiFilter ? filteredForSchedule : vm.games, nowMs);
+    scheduleModel = buildHourlySchedule(vm.games, {
+      dayKey: activeDayKey,
+      nowMs,
+      activeGameId: vm.active?.id || null,
+      pinnedGameId: vm.pinnedGameId || null,
+      visibleGameIds
+    });
+    const dayBaseline = buildHourlySchedule(vm.games, {
+      dayKey: activeDayKey,
+      nowMs,
+      activeGameId: vm.active?.id || null,
+      pinnedGameId: vm.pinnedGameId || null
+    });
+    const dayGameById = new Map();
+    for (const slot of dayBaseline.hours) {
+      for (const g of slot.games) {
+        if (!dayGameById.has(g.id)) dayGameById.set(g.id, g);
+      }
+    }
+    sportCountGames = Array.from(dayGameById.values());
+  } else {
+    sportCountGames = filterGamesByDay(vm.games, state.dayFilter, nowMs);
+  }
+
+  const countHintText = isScheduleView
+    ? `${scheduleModel.totalGames} ${scheduleModel.totalGames === 1 ? 'game' : 'games'} · ${scheduleModel.activeHours}h on air`
+    : `${universe.length} ${universe.length === 1 ? 'game' : 'games'}`;
+
   return `
     <section class="matchboard-section">
       <div class="matchboard-controls">
         <div class="matchboard-heading">
           <h2 class="section-title matchboard-title">${state.styleVariant === 'minimal' ? 'Games' : 'Live Universe Matchboard'}</h2>
           ${vm.tier2Active ? '<span class="badge tint-primary matchboard-tier2-badge">Tier 2 Active</span>' : ''}
-          <span class="muted matchboard-hint" style="font-size:12px">${universe.length} games</span>
+          <span class="muted matchboard-hint" style="font-size:12px">${esc(countHintText)}</span>
         </div>
 
         <div class="filter-inputs">
-          <select id="sort-select" aria-label="Sort matchups" class="input filter-select-advanced">
-            <option value="priority" ${state.sortBy === 'priority' ? 'selected' : ''}>Sort: Director Priority</option>
-            <option value="soonest" ${state.sortBy === 'soonest' ? 'selected' : ''}>Sort: Soonest First</option>
-            <option value="my" ${state.sortBy === 'my' ? 'selected' : ''}>Sort: My Teams First</option>
-            <option value="progress" ${state.sortBy === 'progress' ? 'selected' : ''}>Sort: Furthest Along</option>
-          </select>
+          ${!isScheduleView ? `
+            <select id="sort-select" aria-label="Sort matchups" class="input filter-select-advanced">
+              <option value="priority" ${state.sortBy === 'priority' ? 'selected' : ''}>Sort: Director Priority</option>
+              <option value="soonest" ${state.sortBy === 'soonest' ? 'selected' : ''}>Sort: Soonest First</option>
+              <option value="my" ${state.sortBy === 'my' ? 'selected' : ''}>Sort: My Teams First</option>
+              <option value="progress" ${state.sortBy === 'progress' ? 'selected' : ''}>Sort: Furthest Along</option>
+            </select>
+          ` : ''}
           <select id="stream-filter-select" aria-label="Filter stream tier" class="input filter-select-advanced">
             <option value="all" ${state.streamFilter === 'all' ? 'selected' : ''}>Sources: Curated + Raw PPV</option>
             <option value="curated" ${state.streamFilter === 'curated' ? 'selected' : ''}>Sources: Curated Only</option>
@@ -698,149 +954,169 @@ function renderSportsurgeList(vm, universe) {
         </div>
       </div>
 
-      <div class="day-strip" role="tablist" aria-label="Filter by day">
+      <div class="day-strip" role="tablist" aria-label="Filter by time window">
         ${[
-          { id: 'all', label: 'All' },
-          { id: 'live', label: 'Live Now' },
-          { id: 'today', label: 'Today' },
-          { id: 'tomorrow', label: 'Tomorrow' },
-          { id: 'week', label: '7-Day Schedule' }
+          { id: 'live', label: 'Live Now', count: liveCount },
+          { id: 'today', label: 'Today', count: todayCount },
+          { id: 'tomorrow', label: 'Tomorrow', count: tomorrowCount },
+          { id: 'week', label: 'Week', count: weekCount },
+          { id: 'schedule', label: 'Schedule', count: null }
         ].map((d) => {
           const selected = state.dayFilter === d.id;
           return `
             <button data-day="${esc(d.id)}" type="button" role="tab" aria-selected="${selected}" class="day-tab ${selected ? 'active' : ''}">
-              ${esc(d.label)}
+              <span>${esc(d.label)}</span>
+              ${d.count !== null ? `<span class="day-tab-count">${d.count}</span>` : ''}
             </button>
           `;
         }).join('')}
       </div>
 
-      <div class="sport-strip" role="tablist" aria-label="Filter by sport">
+      <div class="sport-strip" role="group" aria-label="Filter by sport">
         ${SPORTS.filter((s) => {
+          if (s.id === 'all') return false;
           if (s.tier !== 'tier2') return true;
-          if (!vm.tier2Active) return false;
-          return countGamesBySport(vm.games, s.id) > 0 || state.sportFilter === s.id;
+          return countGamesBySport(sportCountGames, s.id) > 0 || state.sportFilter === s.id;
         }).map((s) => {
-          const count = countGamesBySport(vm.games, s.id);
+          const count = countGamesBySport(sportCountGames, s.id);
           const selected = state.sportFilter === s.id;
-          const label = state.styleVariant === 'minimal' && s.id === 'all' ? 'All' : s.name;
           return `
-            <button data-sport="${esc(s.id)}" data-count="${count}" type="button" role="tab" aria-selected="${selected}" class="sport-tab ${selected ? 'active' : ''}">
-              <span>${esc(label)}</span>
+            <button data-sport="${esc(s.id)}" data-count="${count}" type="button" aria-pressed="${selected}" class="sport-tab ${selected ? 'active' : ''}" title="${selected ? `Clear ${s.name} filter` : `Filter by ${s.name}`}">
+              <span>${esc(s.name)}</span>
               <span class="sport-count">${count}</span>
+              ${selected ? '<span class="sport-clear" aria-hidden="true">×</span>' : ''}
             </button>
           `;
         }).join('')}
       </div>
 
-      <div class="card match-table">
-        <div class="match-head">
-          <div>Rank</div>
-          <div>Matchup &amp; Context</div>
-          <div>Status / Progress</div>
-          <div>Best Feed</div>
-          <div style="text-align:right">Action</div>
-        </div>
+      ${isScheduleView
+        ? renderScheduleView(vm, scheduleModel, scheduleDays, nowMs)
+        : `
+          <div class="card match-table">
+            <div class="match-head">
+              <div>Rank</div>
+              <div>Matchup &amp; Context</div>
+              <div>Status / Progress</div>
+              <div>Best Feed</div>
+              <div style="text-align:right">Action</div>
+            </div>
 
-        ${universe.length === 0
-          ? `<div style="padding:32px;text-align:center;font-size:12px" class="muted">${vm.games.length === 0 ? 'No games' : 'No matching games'}</div>`
-          : (() => {
-              const showDayHeaders = state.sortBy === 'soonest' || state.dayFilter === 'week' || state.dayFilter === 'tomorrow';
-              let lastDayHeading = '';
-              return universe.map((g, idx) => {
-              const isExpanded = state.expandedRowId === g.id;
-              const isOn = active && active.id === g.id;
-              const stream = getActiveStream(g, state.selectedStreamByGame);
-              const multiStream = g.streams.length > 1;
-              let dayHeaderHtml = '';
-              if (showDayHeaders && g.state === 'upcoming' && g.startTime) {
-                const heading = formatDayGroupHeader(g.startTime);
-                if (heading !== lastDayHeading) {
-                  lastDayHeading = heading;
-                  dayHeaderHtml = `<div class="match-day-divider" role="heading" aria-level="3">${esc(heading)}</div>`;
-                }
-              }
-
-              return `
-                ${dayHeaderHtml}
-                <div class="match-row-wrap ${isOn ? 'is-on' : ''} ${g.isSkipped ? 'is-skipped' : ''} ${g.state === 'upcoming' ? 'is-upcoming' : ''}">
-                  <div data-expand="${esc(g.id)}" class="match-row">
-                    <div class="row-between match-col-rank">
-                      <div style="display:flex;align-items:center;gap:6px">
-                        <span class="mono muted match-rank-num" style="font-size:12px;width:22px">#${idx + 1}</span>
-                        ${sportBadge(g.sport)}
-                      </div>
-                      <span class="hide-lg">${statusChip(g)}</span>
-                    </div>
-
-                    <div class="min-w-0 match-col-matchup">
-                      <div class="fw-600 match-teams" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-                        ${formatRowMatchup(g)}
-                        ${g.isFavorite ? `<span class="text-warning match-fav-star" title="${esc(g.favLabel)}">★</span>` : ''}
-                      </div>
-                      <div class="muted truncate match-note" style="font-size:12px;margin-top:2px">
-                        ${esc(g.note)}${g.redditComments >= 1500 ? ` · 🔥 ${(g.redditComments / 1000).toFixed(1)}k Reddit` : ''}
-                      </div>
-                    </div>
-
-                    <div class="show-lg match-col-status" style="flex-direction:column;gap:5px">
-                      <div>${statusChip(g)}</div>
-                      ${g.state === 'in' ? `
-                        <div class="match-progress">
-                          <div class="bar-track thin" style="flex:1"><div class="bar-fill" style="width:${g.gameProgress}%;background:var(--muted);opacity:0.65"></div></div>
-                          <span class="mono muted" style="font-size:12px">${g.gameProgress}%</span>
-                        </div>
-                      ` : ''}
-                    </div>
-
-                    <div class="match-col-feed">
-                      <span class="dot ${stream.tier === 'raw' ? 'dot-warning' : 'dot-success'}"></span>
-                      <span class="truncate" title="${esc(stream.name)}">${esc(stream.name)}</span>
-                      ${g.streams.length > 1 ? `<span class="muted shrink-0">+${g.streams.length - 1}</span>` : ''}
-                    </div>
-
-                    <div class="match-col-action" style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
-                      <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary" title="Inspect Director score (${g.total} pts)">X-Ray</button>
-                      ${isOn
-                        ? `<span class="badge tint-success">${state.styleVariant === 'minimal' ? 'Playing' : 'On Air'}</span>`
-                        : g.state === 'upcoming'
-                          ? '<span class="badge pill-muted match-scheduled-badge">Scheduled</span>'
-                          : `<button data-pin="${esc(g.id)}" type="button" class="btn btn-sm btn-primary">Watch</button>`}
-                    </div>
-                  </div>
-
-                  ${isExpanded ? `
-                    <div class="match-expand">
-                      <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
-                        <div class="muted fw-600">${multiStream ? `Streams (${g.streams.length})` : 'Stream'}</div>
-                        <div class="source-chips">
-                          ${multiStream
-                            ? g.streams.map((s) => {
-                                const isSel = s.id === stream.id;
-                                return `
-                                  <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
-                                    <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
-                                    <span class="fw-600">${esc(s.name)}</span>
-                                    <span style="opacity:0.8">· ${esc(s.quality)} · ${s.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>
-                                  </button>
-                                `;
-                              }).join('')
-                            : `<span class="badge tint-primary"><span class="dot dot-primary"></span>${esc(stream.name)} · ${esc(stream.quality)} · ${stream.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>`}
-                        </div>
-                      </div>
-                      ${g.state !== 'upcoming' ? `
-                        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
-                          <button data-skip="${esc(g.id)}" type="button" class="btn btn-danger-ghost">${g.isSkipped ? 'Undo Skip' : 'Skip Until Final'}</button>
-                          ${!isOn ? `<button data-pin="${esc(g.id)}" type="button" class="btn btn-primary">Watch Here + Apple TV</button>` : ''}
-                        </div>
-                      ` : '<span class="muted">Auto-enters Smart Sports 10–15m before start</span>'}
+            ${universe.length === 0
+              ? `
+                <div class="match-empty">
+                  <div class="muted">${state.dayFilter === 'live'
+                    ? (state.sportFilter !== 'all' || state.search.trim()
+                      ? 'No currently playing games match your filters.'
+                      : 'No games currently playing live right now.')
+                    : (vm.games.length === 0 ? 'No games scheduled' : 'No matching games')}</div>
+                  ${state.dayFilter === 'live' ? `
+                    <div class="match-empty-actions">
+                      <button data-day="today" type="button" class="btn btn-sm btn-secondary">View Today (${todayCount})</button>
+                      <button data-day="schedule" type="button" class="btn btn-sm btn-primary">Open Hourly Schedule</button>
                     </div>
                   ` : ''}
                 </div>
-              `;
-            }).join('');
-            })()}
-      </div>
+              `
+              : (() => {
+                  const showDayHeaders = state.sortBy === 'soonest';
+                  let lastDayHeading = '';
+                  return universe.map((g, idx) => {
+                  const isExpanded = state.expandedRowId === g.id;
+                  const isOn = active && active.id === g.id;
+                  const stream = getActiveStream(g, state.selectedStreamByGame);
+                  const multiStream = g.streams.length > 1;
+                  let dayHeaderHtml = '';
+                  if (showDayHeaders && g.startTime) {
+                    const heading = formatDayGroupHeader(g.startTime);
+                    if (heading !== lastDayHeading) {
+                      lastDayHeading = heading;
+                      dayHeaderHtml = `<div class="match-day-divider" role="heading" aria-level="3">${esc(heading)}</div>`;
+                    }
+                  }
+
+                  return `
+                    ${dayHeaderHtml}
+                    <div class="match-row-wrap ${isOn ? 'is-on' : ''} ${g.isSkipped ? 'is-skipped' : ''} ${g.state === 'upcoming' ? 'is-upcoming' : ''}">
+                      <div data-expand="${esc(g.id)}" class="match-row">
+                        <div class="row-between match-col-rank">
+                          <div class="match-rank-group">
+                            <span class="mono muted match-rank-num">#${idx + 1}</span>
+                            ${sportBadge(g.sport)}
+                            <span class="mono muted match-pts" title="Director priority score">${g.total} pts</span>
+                          </div>
+                          <span class="hide-lg">${statusChip(g)}</span>
+                        </div>
+
+                        <div class="min-w-0 match-col-matchup">
+                          <div class="fw-600 match-teams" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                            ${formatRowMatchup(g)}
+                            ${g.isFavorite ? `<span class="text-warning match-fav-star" title="${esc(g.favLabel)}">★</span>` : ''}
+                          </div>
+                          <div class="muted truncate match-note" style="font-size:12px;margin-top:2px">
+                            ${esc(g.note)}${g.redditComments >= 1500 ? ` · 🔥 ${(g.redditComments / 1000).toFixed(1)}k Reddit` : ''}
+                          </div>
+                        </div>
+
+                        <div class="show-lg match-col-status" style="flex-direction:column;gap:5px">
+                          <div>${statusChip(g)}</div>
+                          ${g.state === 'in' ? `
+                            <div class="match-progress">
+                              <div class="bar-track thin" style="flex:1"><div class="bar-fill" style="width:${g.gameProgress}%;background:var(--muted);opacity:0.65"></div></div>
+                              <span class="mono muted" style="font-size:12px">${g.gameProgress}%</span>
+                            </div>
+                          ` : ''}
+                        </div>
+
+                        <div class="match-col-feed">
+                          <span class="dot ${stream.tier === 'raw' ? 'dot-warning' : 'dot-success'}"></span>
+                          <span class="truncate" title="${esc(stream.name)}">${esc(stream.name)}</span>
+                          ${g.streams.length > 1 ? `<span class="muted shrink-0">+${g.streams.length - 1}</span>` : ''}
+                        </div>
+
+                        <div class="match-col-action" style="display:flex;align-items:center;justify-content:flex-end;gap:6px">
+                          <button data-xray="${esc(g.id)}" type="button" class="btn btn-sm btn-secondary" title="Inspect Director score (${g.total} pts)">X-Ray</button>
+                          ${isOn
+                            ? `<span class="badge tint-success">${state.styleVariant === 'minimal' ? 'Playing' : 'On Air'}</span>`
+                            : g.state === 'upcoming'
+                              ? '<span class="badge pill-muted match-scheduled-badge">Scheduled</span>'
+                              : `<button data-pin="${esc(g.id)}" type="button" class="btn btn-sm btn-primary">Watch</button>`}
+                        </div>
+                      </div>
+
+                      ${isExpanded ? `
+                        <div class="match-expand">
+                          <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+                            <div class="muted fw-600">${multiStream ? `Streams (${g.streams.length})` : 'Stream'}</div>
+                            <div class="source-chips">
+                              ${multiStream
+                                ? g.streams.map((s) => {
+                                    const isSel = s.id === stream.id;
+                                    return `
+                                      <button data-stream-game="${esc(g.id)}" data-stream-id="${esc(s.id)}" type="button" ${isSel ? 'disabled' : ''} aria-pressed="${isSel}" class="btn btn-sm ${isSel ? 'btn-primary' : ''}">
+                                        <span class="dot ${isSel ? 'dot-white' : 'dot-success'}"></span>
+                                        <span class="fw-600">${esc(s.name)}</span>
+                                        <span style="opacity:0.8">· ${esc(s.quality)} · ${s.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>
+                                      </button>
+                                    `;
+                                  }).join('')
+                                : `<span class="badge tint-primary"><span class="dot dot-primary"></span>${esc(stream.name)} · ${esc(stream.quality)} · ${stream.tier === 'raw' ? 'Raw PPV' : 'Curated'}</span>`}
+                            </div>
+                          </div>
+                          ${g.state !== 'upcoming' ? `
+                            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+                              <button data-skip="${esc(g.id)}" type="button" class="btn btn-danger-ghost">${g.isSkipped ? 'Undo Skip' : 'Skip Until Final'}</button>
+                              ${!isOn ? `<button data-pin="${esc(g.id)}" type="button" class="btn btn-primary">Watch Here + Apple TV</button>` : ''}
+                            </div>
+                          ` : '<span class="muted">Auto-enters Smart Sports 10–15m before start</span>'}
+                        </div>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join('');
+                })()}
+          </div>
+        `}
 
       <div class="filtered-footer">
         ${hasFiltered
@@ -896,6 +1172,8 @@ function applyStyle(style, { persist = true, syncUrl = false, track = false } = 
     state.dayFilter = 'all';
     state.sortBy = 'priority';
     state.expandedRowId = null;
+  } else if (state.dayFilter === 'all') {
+    state.dayFilter = 'live';
   }
   document.documentElement.setAttribute('data-style', next);
   const btn = document.getElementById('btn-style');
@@ -944,7 +1222,7 @@ function ensureLayout() {
 function render() {
   ensureLayout();
   const vm = getViewModel();
-  if (!vm.tier2Active && isTier2Sport(state.sportFilter)) {
+  if (!vm.tier2Active && isTier2Sport(state.sportFilter) && countGamesBySport(vm.games, state.sportFilter) === 0) {
     state.sportFilter = 'all';
   }
   const filterState = {
@@ -952,7 +1230,7 @@ function render() {
     pinnedGameId: vm.pinnedGameId,
     skippedIds: vm.skippedIds
   };
-  const universe = filterUniverse(vm.games, filterState);
+  const universe = state.dayFilter === 'schedule' ? [] : filterUniverse(vm.games, filterState);
 
   const pill = document.getElementById('nav-mode-pill');
   if (pill) {
@@ -1027,8 +1305,9 @@ document.addEventListener('click', (e) => {
   const dayBtn = target.closest('[data-day]');
   if (dayBtn) {
     state.dayFilter = dayBtn.dataset.day;
-    if (state.dayFilter === 'week' && state.sortBy === 'priority') {
-      state.sortBy = 'soonest';
+    state.expandedScheduleHour = null;
+    if (state.dayFilter === 'schedule' && !state.scheduleDayKey) {
+      state.scheduleDayKey = getLocalDayKey(Date.now());
     }
     render();
     const sel = document.querySelector(`[data-day="${CSS.escape ? CSS.escape(state.dayFilter) : state.dayFilter}"]`);
@@ -1036,12 +1315,49 @@ document.addEventListener('click', (e) => {
     return;
   }
 
+  const schedDayBtn = target.closest('[data-sched-day]');
+  if (schedDayBtn) {
+    state.scheduleDayKey = schedDayBtn.dataset.schedDay;
+    state.expandedScheduleHour = null;
+    render();
+    const sel = document.querySelector(`[data-sched-day="${CSS.escape ? CSS.escape(state.scheduleDayKey) : state.scheduleDayKey}"]`);
+    sel?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    return;
+  }
+
+  const schedExpandBtn = target.closest('[data-sched-expand-hour]');
+  if (schedExpandBtn) {
+    const hr = Number(schedExpandBtn.dataset.schedExpandHour);
+    state.expandedScheduleHour = state.expandedScheduleHour === hr ? null : hr;
+    render();
+    return;
+  }
+
+  const scrollNowBtn = target.closest('[data-scroll-now]');
+  if (scrollNowBtn) {
+    const el = document.getElementById('sched-hour-now');
+    el?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+
+  const clearFiltersBtn = target.closest('[data-clear-filters]');
+  if (clearFiltersBtn) {
+    state.sportFilter = 'all';
+    state.streamFilter = 'all';
+    state.search = '';
+    render();
+    return;
+  }
+
   const sportBtn = target.closest('[data-sport]');
   if (sportBtn) {
-    state.sportFilter = sportBtn.dataset.sport;
+    const nextSport = sportBtn.dataset.sport;
+    state.sportFilter = state.sportFilter === nextSport ? 'all' : nextSport;
     render();
-    const sel = document.querySelector(`[data-sport="${CSS.escape ? CSS.escape(state.sportFilter) : state.sportFilter}"]`);
-    sel?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (state.sportFilter !== 'all') {
+      const sel = document.querySelector(`[data-sport="${CSS.escape ? CSS.escape(state.sportFilter) : state.sportFilter}"]`);
+      sel?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
     return;
   }
 
